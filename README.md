@@ -6,4 +6,4 @@ APK: раздел **Releases** этого репозитория. После у�
 
 Шрифт: [Inter](https://github.com/rsms/inter) (SIL OFL, `app/src/main/assets/fonts/OFL.txt`).
 
-Словари: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (CC BY-SA 4.0), отфильтрованные до 40 000 слов.
+Словари: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (CC BY-SA 4.0), отфильтрованные: 40 000 английских и 100 000 русских слов.

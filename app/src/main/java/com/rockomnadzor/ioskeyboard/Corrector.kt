@@ -36,10 +36,13 @@ class Corrector(lines: Sequence<String>, private val alphabet: String) {
         // сокращения без апострофа: im -> I'm
         CONTRACTIONS[word.lowercase()]?.let { return matchCase(word, it) }
         val w = word.lowercase()
-        if (w in freq) return null
+        val own = freq[w]
+        if (own != null && own >= RARE) return null
         // аббревиатуры и смешанный регистр не трогаем
         if (word.drop(1).any { it.isUpperCase() }) return null
         val best = edits(w).filter { it in freq }.maxByOrNull { freq.getValue(it) } ?: return null
+        // редкое слово из словаря считаем опечаткой, только если рядом есть несравнимо более частое
+        if (own != null && freq.getValue(best) < own * 200) return null
         return matchCase(word, best)
     }
 
@@ -62,6 +65,7 @@ class Corrector(lines: Sequence<String>, private val alphabet: String) {
     }
 
     private companion object {
+        const val RARE = 200L
         val CONTRACTIONS = mapOf(
             "im" to "i'm", "ive" to "i've", "dont" to "don't", "doesnt" to "doesn't",
             "didnt" to "didn't", "cant" to "can't", "wont" to "won't", "isnt" to "isn't",
