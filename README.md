@@ -4,4 +4,6 @@ Android-клавиатура в стиле iOS: EN/RU, подсказки, ав�
 
 APK: раздел **Releases** этого репозитория. После установки открой приложение, включи клавиатуру и выбери её.
 
+Шрифт: [Inter](https://github.com/rsms/inter) (SIL OFL, `app/src/main/assets/fonts/OFL.txt`).
+
 Словари: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (CC BY-SA 4.0), отфильтрованные до 40 000 слов.

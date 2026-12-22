@@ -2,57 +2,214 @@ package com.rockomnadzor.ioskeyboard
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
-import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import android.provider.Settings as SystemSettings
 
+/** Экран установки и настроек в стиле iOS. */
 class SetupActivity : Activity() {
+    private lateinit var settings: Settings
+    private lateinit var font: Typeface
+    private var scrollY = 0
+
+    private val dark get() = settings.dark
+    private val background get() = if (dark) 0xFF000000.toInt() else 0xFFF2F2F7.toInt()
+    private val card get() = if (dark) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
+    private val main get() = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+    private val gray = 0xFF8E8E93.toInt()
+    private val blue = 0xFF0A84FF.toInt()
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun round(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (24 * resources.displayMetrics.density).toInt()
+        settings = Settings(this)
+        build()
+    }
+
+    private fun build() {
+        font = settings.typeface()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad * 2, pad, pad)
+            setPadding(dp(16), dp(24), dp(16), dp(32))
         }
-        root.addView(TextView(this).apply {
-            text = "iOS 27 Keyboard"
-            textSize = 28f
-            setPadding(0, 0, 0, pad)
-        })
-        root.addView(Button(this).apply {
-            text = "1. Включить клавиатуру"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        })
-        root.addView(Button(this).apply {
-            text = "2. Выбрать клавиатуру"
-            setOnClickListener {
-                getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-            }
-        })
-        root.addView(EditText(this).apply {
-            hint = "3. Проверь здесь"
-            setHintTextColor(Color.GRAY)
-            minLines = 3
+        root.addView(label("Клавиатура", 34f, main).apply { setPadding(dp(4), 0, 0, dp(8)) })
+
+        root.section("Установка",
+            action("Включить клавиатуру") { startActivity(Intent(SystemSettings.ACTION_INPUT_METHOD_SETTINGS)) },
+            action("Выбрать клавиатуру") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
+        )
+
+        root.section("Проверка", EditText(this).apply {
+            hint = "Напиши что-нибудь"
+            typeface = font
+            textSize = 17f
+            setTextColor(main)
+            setHintTextColor(gray)
+            background = null
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
         })
-        root.addView(TextView(this).apply {
-            text = "Свайп по пробелу — смена языка EN/RU.\n" +
-                "Двойной тап по Shift — Caps Lock.\n" +
-                "Долгое нажатие на е и ь — ё и ъ.\n" +
-                "Кнопка справа от подсказок — вкл/выкл автоисправление."
-            setPadding(0, pad, 0, 0)
-        })
-        setContentView(FrameLayout(this).apply {
-            fitsSystemWindows = true
+
+        root.section("Оформление",
+            choice("Тема", listOf("Тёмная", "Светлая", "Авто"), settings.theme) { settings.theme = it; rebuild() },
+            choice("Высота клавиш", listOf("Низкие", "Обычные", "Высокие"), settings.height) { settings.height = it },
+            toggle("Заглавные буквы на клавишах", settings.uppercaseKeys) { settings.uppercaseKeys = it },
+            toggle("Анимации", settings.animations) { settings.animations = it },
+            toggle("Увеличение буквы при нажатии", settings.popup) { settings.popup = it },
+            action("Выбрать свой шрифт (.ttf, .otf)") { pickFont() },
+            action("Вернуть стандартный шрифт") { settings.customFont.delete(); rebuild() },
+        )
+
+        root.section("Ввод",
+            choice("Языки", listOf("EN и RU", "EN", "RU"), settings.languages) { settings.languages = it },
+            toggle("Подсказки", settings.suggestions) { settings.suggestions = it },
+            toggle("Автоисправление", settings.autocorrect) { settings.autocorrect = it },
+            toggle("Заглавная в начале предложения", settings.autoCaps) { settings.autoCaps = it },
+            toggle("Точка по двойному пробелу", settings.doubleSpace) { settings.doubleSpace = it },
+        )
+
+        root.section("Отклик",
+            toggle("Звук клавиш", settings.sound) { settings.sound = it },
+            toggle("Вибрация", settings.vibration) { settings.vibration = it },
+        )
+
+        root.addView(label(
+            "Свайп по пробелу меняет язык, двойной тап по Shift включает Caps Lock. " +
+                "Долгое нажатие на кнопку справа от подсказок открывает настройки. " +
+                "Настройки применяются при следующем открытии клавиатуры.", 13f, gray,
+        ).apply { setPadding(dp(16), dp(16), dp(16), 0) })
+
+        val scroll = ScrollView(this).apply {
             addView(root)
+            isVerticalScrollBarEnabled = false
+        }
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(this@SetupActivity.background)
+            fitsSystemWindows = true
+            addView(scroll)
         })
+        scroll.post { scroll.scrollTo(0, scrollY) }
+        window.decorView.setBackgroundColor(background)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+        }
+        this.scroll = scroll
+    }
+
+    private var scroll: ScrollView? = null
+
+    private fun rebuild() {
+        scrollY = scroll?.scrollY ?: 0
+        build()
+    }
+
+    private fun label(value: String, size: Float, color: Int) = TextView(this).apply {
+        text = value
+        textSize = size
+        typeface = font
+        setTextColor(color)
+    }
+
+    private fun LinearLayout.section(title: String, vararg rows: View) {
+        addView(label(title.uppercase(), 13f, gray).apply { setPadding(dp(16), dp(20), 0, dp(8)) })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(card, 14)
+            rows.forEachIndexed { i, row ->
+                if (i > 0) {
+                    addView(View(context).apply { setBackgroundColor(0x338E8E93) },
+                        LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(16) })
+                }
+                addView(row, LinearLayout.LayoutParams(-1, -2))
+            }
+        })
+    }
+
+    private fun action(title: String, run: () -> Unit) = label(title, 17f, blue).apply {
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        setOnClickListener { run() }
+    }
+
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun toggle(title: String, value: Boolean, set: (Boolean) -> Unit) = Switch(this).apply {
+        text = title
+        typeface = font
+        textSize = 17f
+        setTextColor(main)
+        isChecked = value
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        trackTintList = ColorStateList(states, intArrayOf(0xFF34C759.toInt(), gray))
+        thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+        setPadding(dp(16), dp(12), dp(12), dp(12))
+        setOnCheckedChangeListener { _, on -> set(on) }
+    }
+
+    /** Название и сегментированный переключатель. */
+    private fun choice(title: String, options: List<String>, value: Int, set: (Int) -> Unit) =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(label(title, 17f, main).apply { setPadding(0, 0, 0, dp(8)) })
+            val bar = LinearLayout(context).apply {
+                background = round(0x2E8E8E93, 9)
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+            }
+            val selected = if (dark) 0xFF636366.toInt() else 0xFFFFFFFF.toInt()
+            val items = options.map { label(it, 14f, main).apply { gravity = Gravity.CENTER; setPadding(0, dp(7), 0, dp(7)) } }
+            items.forEachIndexed { i, item ->
+                item.background = if (i == value) round(selected, 7) else null
+                item.setOnClickListener {
+                    items.forEachIndexed { j, other -> other.background = if (i == j) round(selected, 7) else null }
+                    set(i)
+                }
+                bar.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            addView(bar, LinearLayout.LayoutParams(-1, -2))
+        }
+
+    private fun pickFont() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }, 1)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val uri = data?.data ?: return
+        if (requestCode != 1 || resultCode != RESULT_OK) return
+        val temp = java.io.File(cacheDir, "font")
+        val ok = runCatching {
+            contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
+            // Android молча подставляет стандартный шрифт вместо битого файла
+            Typeface.createFromFile(temp) != Typeface.DEFAULT
+        }.getOrDefault(false)
+        if (ok) temp.copyTo(settings.customFont, overwrite = true)
+        temp.delete()
+        Toast.makeText(this, if (ok) "Шрифт установлен" else "Это не файл шрифта", Toast.LENGTH_SHORT).show()
+        rebuild()
     }
 }

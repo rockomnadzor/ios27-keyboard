@@ -34,7 +34,8 @@ jobs:
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 35
+          target: google_apis
           arch: x86_64
           profile: pixel_6
           script: bash scripts/screenshot.sh
@@ -47,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk ios27-keyboard.apk
-          gh release create "v1.0-${GITHUB_RUN_NUMBER}" ios27-keyboard.apk --title "iOS 27 Keyboard 1.0 (${GITHUB_RUN_NUMBER})" --notes "APK" --target "$GITHUB_SHA"
+          gh release create "v1.1-${GITHUB_RUN_NUMBER}" ios27-keyboard.apk --title "iOS 27 Keyboard 1.1 (${GITHUB_RUN_NUMBER})" --notes "APK" --target "$GITHUB_SHA"
       - name: Publish result branch
         if: always()
         run: |

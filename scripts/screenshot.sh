@@ -29,16 +29,28 @@ adb exec-out screencap -p > shots/1.png
 adb shell dumpsys input_method | grep -E "mInputShown|mCurMethodId|mCurId" || true
 adb logcat -d | grep -E "AndroidRuntime|ioskeyboard" | tail -40 || true
 
-# набор текста: координаты в единицах макета (ширина 390)
-NAV=132
-tap() { read PX PY < <(python3 -c "u=$W/390; print(int($1*u), int($H-$NAV-316*u+$2*u))"); adb shell input tap $PX $PY; sleep 1; }
-tap 233 131; tap 99 74; tap 349 131; tap 349 131; tap 349 131; tap 329 74
+# жестовая навигация, как на большинстве телефонов
+adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural || true
+sleep 3
+adb shell input keyevent 4; sleep 2
+adb shell input tap $X $Y; sleep 4
+adb exec-out screencap -p > shots/1.png
+
+# координаты клавиш в единицах макета; положение клавиатуры берём из лога
+read TOP UNIT < <(adb logcat -d -s ios27kbd | sed -n 's/.*top=\([0-9]*\) unit=\([0-9.]*\).*/\1 \2/p' | tail -1)
+pos() { python3 -c "print(int($1*$UNIT), int($TOP+$2*$UNIT))"; }
+tap() { adb shell input tap $(pos $1 $2); sleep 1; }
+tap 233 130; tap 99 74; tap 349 130; tap 349 130; tap 349 130; tap 329 74
 adb exec-out screencap -p > shots/2.png
-tap 198 240
-tap 40 290
+tap 195 242
+tap 81 242
 adb exec-out screencap -p > shots/3.png
-tap 40 290
-read A B < <(python3 -c "u=$W/390; print(int(140*u), int($H-$NAV-316*u+240*u))")
+tap 32 242
+read A B < <(pos 130 242)
 adb shell input swipe $A $B $((A + 400)) $B 200
 sleep 2
 adb exec-out screencap -p > shots/4.png
+
+# экран настроек и светлая тема
+adb shell input keyevent 4; sleep 2
+adb exec-out screencap -p > shots/5.png

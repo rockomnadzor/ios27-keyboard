@@ -2,11 +2,14 @@ package com.rockomnadzor.ioskeyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.WindowManager
+import android.util.Log
+import android.os.SystemClock
+import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,7 +20,7 @@ import kotlin.math.abs
 
 /** Вся клавиатура рисуется на Canvas. Размеры заданы в долях макета шириной 390. */
 @SuppressLint("ViewConstructor")
-class KeyboardView(context: Context, private val listener: Listener) : View(context) {
+class KeyboardView(context: Context, private val listener: Listener, private val settings: Settings) : View(context) {
     interface Listener {
         fun onText(text: String)
         fun onSpace()
@@ -27,6 +30,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onToggleAutocorrect()
         fun onLanguage(russian: Boolean)
         fun onMic()
+        fun onSettings()
         fun onFeedback(source: View)
     }
 
@@ -35,6 +39,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private enum class Page { LETTERS, NUMBERS, SYMBOLS, EMOJI }
 
     var russian = false
+    private var colors = DARK
+    private var typeface = settings.typeface()
+    private var heightScale = 1f
+    private var offsetY = 0f
+
+    /** Моменты отпускания клавиш для плавного затухания подсветки. */
+    private val released = HashMap<String, Long>()
+    private var pageTime = 0L
+    private var pageSlide = 0f
+    private var popupTime = 0L
+    private var languageTime = 0L
+    private var animating = false
+
     var autocorrectOn = true
         set(value) { field = value; invalidate() }
     var suggestions: List<String> = emptyList()
@@ -52,7 +69,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var unit = 1f
     private var bottomInset = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
 
     private val pressed = HashMap<Int, Key>()
     private var downX = 0f
@@ -69,14 +85,42 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var longPress: Runnable? = null
 
     init {
+        applySettings()
         setOnApplyWindowInsetsListener { _, insets ->
-            @Suppress("DEPRECATION")
-            val bottom = if (Build.VERSION.SDK_INT >= 30) {
-                insets.getInsets(WindowInsets.Type.navigationBars()).bottom
-            } else insets.systemWindowInsetBottom
-            if (bottom != bottomInset) { bottomInset = bottom; requestLayout() }
+            updateInset(insets)
             insets
         }
+    }
+
+    private fun updateInset(insets: WindowInsets?) {
+        @Suppress("DEPRECATION")
+        var bottom = when {
+            insets == null -> 0
+            Build.VERSION.SDK_INT >= 30 -> insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            else -> insets.systemWindowInsetBottom
+        }
+        // на части прошивок окну клавиатуры приходит 0, спрашиваем размер панели у системы
+        if (Build.VERSION.SDK_INT >= 35) {
+            val metrics = context.getSystemService(WindowManager::class.java).currentWindowMetrics
+            bottom = maxOf(bottom, metrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom)
+        }
+        if (bottom != bottomInset) { bottomInset = bottom; requestLayout() }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateInset(rootWindowInsets)
+    }
+
+    fun applySettings() {
+        colors = if (settings.dark) DARK else LIGHT
+        typeface = settings.typeface()
+        heightScale = floatArrayOf(0.9f, 1f, 1.12f)[settings.height.coerceIn(0, 2)]
+        offsetY = if (settings.suggestions) 0f else -40f
+        russian = when (settings.languages) { 1 -> false; 2 -> true; else -> settings.russian }
+        requestLayout()
+        rebuild()
     }
 
     fun reset(numbers: Boolean) {
@@ -94,40 +138,53 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         unit = unitFor(w)
-        setMeasuredDimension(w, (HEIGHT * unit).toInt() + bottomInset)
+        setMeasuredDimension(w, ((HEIGHT + offsetY) * unit * heightScale).toInt() + bottomInset)
     }
 
     // в альбомной ориентации клавиатура не выше 60% экрана
     private fun unitFor(width: Int) =
-        minOf(width / WIDTH, resources.displayMetrics.heightPixels * 0.6f / HEIGHT)
+        minOf(width / WIDTH, resources.displayMetrics.heightPixels * 0.55f / (HEIGHT * 1.12f))
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         unit = unitFor(w)
         rebuild()
     }
 
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        post {
+            val at = IntArray(2)
+            getLocationOnScreen(at)
+            Log.d("ios27kbd", "layout top=${at[1]} unit=$unit scale=$heightScale")
+        }
+    }
+
     private fun box(x: Float, y: Float, w: Float, h: Float): RectF {
         val left = (width - WIDTH * unit) / 2
-        return RectF(left + x * unit, y * unit, left + (x + w) * unit, (y + h) * unit)
+        val sy = unit * heightScale
+        val dy = y + offsetY
+        return RectF(left + x * unit, dy * sy, left + (x + w) * unit, (dy + h) * sy)
     }
 
     private fun rebuild() {
         if (width == 0) return
         val list = ArrayList<Key>()
         if (page == Page.EMOJI) buildEmoji(list) else {
-            for (i in 0 until 3) list.add(Key(Type.SUGGESTION, suggestions.getOrElse(i) { "" }, box(4f + i * 118f, 4f, 118f, 40f), i))
-            list.add(Key(Type.TOGGLE, "", box(358f, 4f, 30f, 40f)))
+            if (settings.suggestions) {
+                for (i in 0 until 3) list.add(Key(Type.SUGGESTION, suggestions.getOrElse(i) { "" }, box(4f + i * 118f, 4f, 118f, 40f), i))
+                list.add(Key(Type.TOGGLE, "", box(358f, 4f, 30f, 40f)))
+            }
             when (page) {
                 Page.LETTERS -> buildLetters(list)
                 else -> buildNumbers(list)
             }
             val modeLabel = if (page == Page.LETTERS) "123" else if (russian) "АБВ" else "ABC"
-            list.add(Key(Type.MODE, modeLabel, box(6f, ROW4, 92f, KEY_H)))
-            list.add(Key(Type.SPACE, "", box(104f, ROW4, 188f, KEY_H)))
-            list.add(Key(Type.ENTER, "", box(298f, ROW4, 86f, KEY_H)))
+            list.add(Key(Type.MODE, modeLabel, box(6f, ROW4, 48f, KEY_H)))
+            list.add(Key(Type.EMOJI, "", box(60f, ROW4, 42f, KEY_H)))
+            list.add(Key(Type.SPACE, "", box(108f, ROW4, 174f, KEY_H)))
+            list.add(Key(Type.MIC, "", box(288f, ROW4, 42f, KEY_H)))
+            list.add(Key(Type.ENTER, "", box(336f, ROW4, 48f, KEY_H)))
         }
-        list.add(Key(Type.EMOJI, "", box(16f, 270f, 48f, 40f)))
-        list.add(Key(Type.MIC, "", box(326f, 270f, 48f, 40f)))
         keys = list
         invalidate()
     }
@@ -162,91 +219,172 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun buildEmoji(list: MutableList<Key>) {
         EMOJI[emojiTab].split(' ').forEachIndexed { i, e ->
-            list.add(Key(Type.CHAR, e, box(7f + (i % 8) * 47f, 8f + (i / 8) * 42f, 47f, 42f), -1))
+            list.add(Key(Type.CHAR, e, box(7f + (i % 8) * 47f, 8f - offsetY + (i / 8) * 42f * (ROW4 + offsetY - 8f) / 212f, 47f, 42f * (ROW4 + offsetY - 8f) / 212f), -1))
         }
-        list.add(Key(Type.ABC, if (russian) "АБВ" else "ABC", box(6f, 222f, 52f, 36f)))
-        EMOJI.forEachIndexed { i, s -> list.add(Key(Type.TAB, s.substringBefore(' '), box(64f + i * 44f, 222f, 44f, 36f), i)) }
-        list.add(Key(Type.DELETE, "", box(332f, 222f, 52f, 36f)))
+        list.add(Key(Type.ABC, if (russian) "АБВ" else "ABC", box(6f, ROW4, 52f, KEY_H)))
+        EMOJI.forEachIndexed { i, s -> list.add(Key(Type.TAB, s.substringBefore(' '), box(64f + i * 44f, ROW4, 44f, KEY_H), i)) }
+        list.add(Key(Type.DELETE, "", box(332f, ROW4, 52f, KEY_H)))
     }
 
     // ---------- рисование ----------
 
+    private fun id(key: Key) = "${key.type}:${key.label}:${key.box.left.toInt()}:${key.box.top.toInt()}"
+
+    /** 0..1 с мягким торможением; 1 — анимация закончена. */
+    private fun progress(since: Long, duration: Int): Float {
+        if (!settings.animations) return 1f
+        val t = (SystemClock.uptimeMillis() - since).toFloat() / duration
+        if (t >= 1f) return 1f
+        animating = true
+        val rest = 1f - t.coerceAtLeast(0f)
+        return 1f - rest * rest * rest
+    }
+
+    /** Насколько клавиша подсвечена: 1 пока нажата, потом плавно гаснет. */
+    private fun glow(key: Key): Float {
+        if (pressed.containsValue(key)) return 1f
+        val time = released[id(key)] ?: return 0f
+        return 1f - progress(time, 220)
+    }
+
     override fun onDraw(canvas: Canvas) {
+        animating = false
         paint.style = Paint.Style.FILL
-        paint.color = BACKGROUND
+        paint.color = colors.background
         val r = 26f * unit
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height + r, r, r, paint)
 
-        if (page != Page.EMOJI) {
-            paint.color = 0xFF45474E.toInt()
+        if (page != Page.EMOJI && settings.suggestions) {
+            paint.color = colors.divider
             for (x in floatArrayOf(122f, 240f, 357f)) canvas.drawRect(box(x, 12f, 1f, 24f), paint)
         }
-        for (key in keys) draw(canvas, key)
-        pressed.values.lastOrNull { it.type == Type.CHAR && it.index >= 0 }?.let { popup(canvas, it) }
+
+        // появление новой раскладки: проявление и небольшой сдвиг
+        val shown = progress(pageTime, 230)
+        for (key in keys) {
+            val fixed = key.type == Type.SUGGESTION || key.type == Type.TOGGLE ||
+                key.type == Type.SPACE || key.type == Type.ENTER || key.type == Type.MIC
+            if (shown < 1f && !fixed) {
+                val dx = pageSlide * (1f - shown) * 60f * unit
+                val dy = if (pageSlide == 0f) (1f - shown) * 10f * unit else 0f
+                val save = canvas.saveLayerAlpha(
+                    key.box.left + dx - 2, key.box.top + dy - 2,
+                    key.box.right + dx + 2, key.box.bottom + dy + 4 * unit, (255 * shown).toInt(),
+                )
+                canvas.translate(dx, dy)
+                draw(canvas, key)
+                canvas.restoreToCount(save)
+            } else draw(canvas, key)
+        }
+        if (settings.popup) {
+            pressed.values.lastOrNull { it.type == Type.CHAR && it.index >= 0 }?.let { popup(canvas, it) }
+        }
+        if (animating) postInvalidateOnAnimation()
     }
 
+    private fun mix(a: Int, b: Int, t: Float) = Color.argb(
+        (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).toInt(),
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt(),
+    )
+
     private fun draw(canvas: Canvas, key: Key) {
-        val down = pressed.containsValue(key)
+        val glow = glow(key)
         val cx = key.box.centerX()
         val cy = key.box.centerY()
+        // нажатая клавиша чуть проседает
+        val save = canvas.save()
+        if (settings.animations && glow > 0f && key.type != Type.SUGGESTION) {
+            canvas.scale(1f - 0.05f * glow, 1f - 0.05f * glow, cx, cy)
+        }
+        val plain = mix(colors.key, colors.pressed, glow)
+        val special = mix(colors.special, colors.pressed, glow)
         when (key.type) {
             Type.CHAR -> if (key.index < 0) {
-                if (down) background(canvas, key.box, PRESSED)
+                if (glow > 0f) background(canvas, key.box, mix(colors.key and 0x00FFFFFF, colors.key, glow), false)
                 text(canvas, key.label, cx, cy, 26f)
             } else {
-                background(canvas, key.box, if (down) PRESSED else KEY)
-                // на клавишах всегда заглавные, как на макете iOS 27
-                text(canvas, if (page == Page.LETTERS) key.label.uppercase() else key.label, cx, cy, if (russian && page == Page.LETTERS) 20f else 21f)
+                background(canvas, key.box, plain)
+                val label = when {
+                    page != Page.LETTERS -> key.label
+                    settings.uppercaseKeys || shift || caps -> key.label.uppercase()
+                    else -> key.label
+                }
+                text(canvas, label, cx, cy, if (russian && page == Page.LETTERS) 20f else 22f)
             }
             Type.SHIFT -> {
                 val on = shift || caps
-                background(canvas, key.box, if (on) 0xFFE9E9EC.toInt() else KEY)
-                shiftIcon(canvas, cx, cy, if (on) 0xFF111216.toInt() else WHITE)
+                background(canvas, key.box, if (on) colors.shiftOn else special)
+                shiftIcon(canvas, cx, cy, if (on) 0xFF111216.toInt() else colors.text)
             }
             Type.DELETE -> {
-                background(canvas, key.box, if (down) PRESSED else KEY)
+                background(canvas, key.box, special)
                 deleteIcon(canvas, cx, cy)
             }
             Type.MODE, Type.SYMBOLS, Type.ABC -> {
-                background(canvas, key.box, if (down) PRESSED else KEY)
+                background(canvas, key.box, special)
                 text(canvas, key.label, cx, cy, 16f)
             }
             Type.SPACE -> {
-                background(canvas, key.box, if (down) PRESSED else KEY)
-                text(canvas, if (russian) "RU EN" else "EN RU", key.box.right - 24f * unit, key.box.bottom - 10f * unit, 10f, 0xFF8E9097.toInt())
+                background(canvas, key.box, plain)
+                // после смены языка на пробеле ненадолго видно его название
+                val t = (SystemClock.uptimeMillis() - languageTime) / 1000f
+                if (t < 1f) {
+                    animating = true
+                    val alpha = ((1f - t) * 3f).coerceIn(0f, 1f)
+                    text(canvas, if (russian) "Русский" else "English", cx, cy, 16f, mix(colors.text and 0x00FFFFFF, colors.text, alpha))
+                }
+                if (settings.languages == 0) {
+                    text(canvas, if (russian) "RU EN" else "EN RU", key.box.right - 24f * unit, key.box.bottom - 10f * unit, 10f, colors.hint)
+                }
             }
             Type.ENTER -> {
-                background(canvas, key.box, if (down) PRESSED else KEY)
+                background(canvas, key.box, special)
                 enterIcon(canvas, cx, cy)
             }
+            Type.EMOJI -> {
+                background(canvas, key.box, special)
+                emojiIcon(canvas, cx, cy)
+            }
+            Type.MIC -> {
+                background(canvas, key.box, special)
+                micIcon(canvas, cx, cy)
+            }
             Type.SUGGESTION -> {
-                if (down || key.index == highlight) {
-                    background(canvas, RectF(key.box).apply { inset(5f * unit, 3f * unit) }, KEY)
+                val strength = if (key.index == highlight) 1f else glow
+                if (strength > 0f) {
+                    background(canvas, RectF(key.box).apply { inset(5f * unit, 3f * unit) },
+                        mix(colors.key and 0x00FFFFFF, colors.key, strength), false)
                 }
-                text(canvas, key.label, cx, cy, 16f, 0xFFD6D7DC.toInt(), key.box.width() - 12f * unit)
+                text(canvas, key.label, cx, cy, 16f, colors.text, key.box.width() - 12f * unit)
             }
             Type.TOGGLE -> toggleIcon(canvas, cx, cy)
             Type.TAB -> {
-                if (key.index == emojiTab) background(canvas, key.box, KEY)
+                if (key.index == emojiTab) background(canvas, key.box, colors.key, false)
                 text(canvas, key.label, cx, cy, 20f)
             }
-            Type.EMOJI -> emojiIcon(canvas, cx, cy)
-            Type.MIC -> micIcon(canvas, cx, cy)
         }
+        canvas.restoreToCount(save)
     }
 
     private fun shown(label: String) = if (page == Page.LETTERS && (shift || caps)) label.uppercase() else label
 
-    private fun background(canvas: Canvas, box: RectF, color: Int) {
+    private fun background(canvas: Canvas, box: RectF, color: Int, shadow: Boolean = true) {
         paint.style = Paint.Style.FILL
+        val r = 9f * unit
+        if (shadow) {
+            paint.color = colors.shadow
+            canvas.drawRoundRect(box.left, box.top + unit, box.right, box.bottom + 1.4f * unit, r, r, paint)
+        }
         paint.color = color
-        canvas.drawRoundRect(box, 8f * unit, 8f * unit, paint)
+        canvas.drawRoundRect(box, r, r, paint)
     }
 
-    private fun text(canvas: Canvas, s: String, x: Float, y: Float, size: Float, color: Int = WHITE, maxWidth: Float = 0f) {
+    private fun text(canvas: Canvas, s: String, x: Float, y: Float, size: Float, color: Int = colors.text, maxWidth: Float = 0f) {
         paint.style = Paint.Style.FILL
         paint.color = color
-        paint.typeface = regular
+        paint.typeface = typeface
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = size * unit
         if (maxWidth > 0) {
@@ -257,14 +395,16 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun popup(canvas: Canvas, key: Key) {
+        val grow = progress(popupTime, 110)
         val box = RectF(key.box).apply {
-            inset(-7f * unit, 0f)
-            offset(0f, -46f * unit)
+            inset(-7f * unit * grow, 0f)
+            offset(0f, -48f * unit * grow)
             if (left < 2f) offset(2f - left, 0f)
             if (right > width - 2f) offset(width - 2f - right, 0f)
+            if (top < 0f) offset(0f, -top)
         }
-        background(canvas, box, PRESSED)
-        text(canvas, alternate ?: shown(key.label), box.centerX(), box.centerY(), 30f)
+        background(canvas, box, colors.popup)
+        text(canvas, alternate ?: shown(key.label), box.centerX(), box.centerY(), 22f + 10f * grow)
     }
 
     private fun stroke(color: Int, w: Float = 1.6f) {
@@ -291,7 +431,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun deleteIcon(canvas: Canvas, cx: Float, cy: Float) {
-        stroke(WHITE)
+        stroke(colors.text)
         val p = path(cx, cy, -11f, 0f, -5f, -8f, 11f, -8f, 11f, 8f, -5f, 8f)
         p.close()
         canvas.drawPath(p, paint)
@@ -300,13 +440,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun enterIcon(canvas: Canvas, cx: Float, cy: Float) {
-        stroke(WHITE)
+        stroke(colors.text)
         canvas.drawPath(path(cx, cy, 2f, -7f, 10f, -7f, 10f, 2f, -10f, 2f), paint)
         canvas.drawPath(path(cx, cy, -5f, -3f, -10f, 2f, -5f, 7f), paint)
     }
 
     private fun toggleIcon(canvas: Canvas, cx: Float, cy: Float) {
-        val color = if (autocorrectOn) 0xFFB9BBC1.toInt() else 0xFF5C5E65.toInt()
+        val color = if (autocorrectOn) colors.text else colors.hint
         stroke(color, 1.4f)
         for (dy in floatArrayOf(-5f, 0f, 5f)) {
             canvas.drawPath(path(cx, cy, if (dy == 0f) -9f else -11f, dy, -5f, dy), paint)
@@ -315,23 +455,20 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun emojiIcon(canvas: Canvas, cx: Float, cy: Float) {
+        stroke(colors.text)
+        canvas.drawCircle(cx, cy, 10.5f * unit, paint)
+        canvas.drawArc(cx - 5.5f * unit, cy - 5f * unit, cx + 5.5f * unit, cy + 6f * unit, 25f, 130f, false, paint)
         paint.style = Paint.Style.FILL
-        paint.color = WHITE
-        canvas.drawCircle(cx, cy, 13f * unit, paint)
-        paint.color = BACKGROUND
-        canvas.drawCircle(cx - 4.5f * unit, cy - 4f * unit, 2f * unit, paint)
-        canvas.drawCircle(cx + 4.5f * unit, cy - 4f * unit, 2f * unit, paint)
-        canvas.drawArc(cx - 8f * unit, cy - 7f * unit, cx + 8f * unit, cy + 9f * unit, 0f, 180f, true, paint)
+        canvas.drawCircle(cx - 3.6f * unit, cy - 3f * unit, 1.5f * unit, paint)
+        canvas.drawCircle(cx + 3.6f * unit, cy - 3f * unit, 1.5f * unit, paint)
     }
 
     private fun micIcon(canvas: Canvas, cx: Float, cy: Float) {
-        paint.style = Paint.Style.FILL
-        paint.color = WHITE
-        canvas.drawRoundRect(cx - 4.5f * unit, cy - 14f * unit, cx + 4.5f * unit, cy + 3f * unit, 4.5f * unit, 4.5f * unit, paint)
-        stroke(WHITE, 2f)
-        canvas.drawArc(cx - 8.5f * unit, cy - 10f * unit, cx + 8.5f * unit, cy + 7f * unit, 0f, 180f, false, paint)
-        canvas.drawLine(cx, cy + 7f * unit, cx, cy + 12f * unit, paint)
-        canvas.drawLine(cx - 6f * unit, cy + 12f * unit, cx + 6f * unit, cy + 12f * unit, paint)
+        stroke(colors.text)
+        canvas.drawRoundRect(cx - 3.8f * unit, cy - 11f * unit, cx + 3.8f * unit, cy + 2f * unit, 3.8f * unit, 3.8f * unit, paint)
+        canvas.drawArc(cx - 7f * unit, cy - 8f * unit, cx + 7f * unit, cy + 6f * unit, 0f, 180f, false, paint)
+        canvas.drawLine(cx, cy + 6f * unit, cx, cy + 10f * unit, paint)
+        canvas.drawLine(cx - 4.5f * unit, cy + 10f * unit, cx + 4.5f * unit, cy + 10f * unit, paint)
     }
 
     // ---------- касания ----------
@@ -382,6 +519,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun press(id: Int, key: Key, x: Float) {
         pressed[id] = key
         alternate = null
+        popupTime = SystemClock.uptimeMillis()
         listener.onFeedback(this)
         when (key.type) {
             Type.DELETE -> {
@@ -396,6 +534,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 lastShiftTap = now
             }
             Type.SPACE -> { downX = x; swiped = false }
+            Type.TOGGLE -> longPress = Runnable {
+                pressed.remove(id)
+                listener.onSettings()
+            }.also { handler.postDelayed(it, 450) }
             Type.CHAR -> ALTERNATES[key.label]?.let { alt ->
                 longPress = Runnable {
                     alternate = if (shift || caps) alt.uppercase() else alt
@@ -410,6 +552,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun release(id: Int) {
         val key = pressed.remove(id) ?: return
         cancelLongPress()
+        released[id(key)] = SystemClock.uptimeMillis()
         when (key.type) {
             Type.DELETE -> handler.removeCallbacks(repeatDelete)
             Type.CHAR -> {
@@ -420,9 +563,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 // апостроф возвращает на буквы, как в iOS
                 if (page == Page.NUMBERS && text == "'") switchTo(Page.LETTERS)
             }
-            Type.SPACE -> if (swiped) {
+            Type.SPACE -> if (swiped && settings.languages == 0) {
                 russian = !russian
                 listener.onLanguage(russian)
+                languageTime = SystemClock.uptimeMillis()
+                transition(if (russian) 1f else -1f)
                 rebuild()
             } else {
                 listener.onSpace()
@@ -433,7 +578,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             Type.SYMBOLS -> switchTo(if (page == Page.NUMBERS) Page.SYMBOLS else Page.NUMBERS)
             Type.EMOJI -> switchTo(if (page == Page.EMOJI) Page.LETTERS else Page.EMOJI)
             Type.ABC -> switchTo(Page.LETTERS)
-            Type.TAB -> { emojiTab = key.index; rebuild() }
+            Type.TAB -> {
+                transition(if (key.index > emojiTab) 1f else -1f)
+                emojiTab = key.index
+                rebuild()
+            }
             Type.SUGGESTION -> if (key.label.isNotEmpty()) listener.onSuggestion(key.index)
             Type.TOGGLE -> listener.onToggleAutocorrect()
             Type.MIC -> listener.onMic()
@@ -442,7 +591,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         invalidate()
     }
 
+    private fun transition(slide: Float) {
+        pageTime = SystemClock.uptimeMillis()
+        pageSlide = slide
+        released.clear()
+    }
+
     private fun switchTo(next: Page) {
+        transition(0f)
         page = next
         rebuild()
     }
@@ -466,19 +622,28 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         super.onDetachedFromWindow()
     }
 
+    private class Colors(
+        val background: Int, val key: Int, val special: Int, val pressed: Int, val popup: Int,
+        val shiftOn: Int, val text: Int, val hint: Int, val divider: Int, val shadow: Int,
+    )
+
     private companion object {
         const val WIDTH = 390f
-        const val HEIGHT = 316f
         const val KEY_H = 45f
-        const val PITCH = 57f
+        const val PITCH = 56f
         const val ROW1 = 52f
-        const val ROW3 = ROW1 + 2 * 57f - 2f
-        const val ROW4 = ROW1 + 3 * 57f - 6f
+        const val ROW3 = ROW1 + 2 * PITCH
+        const val ROW4 = ROW1 + 3 * PITCH
+        const val HEIGHT = ROW4 + KEY_H + 9f
 
-        const val BACKGROUND = 0xFF23252B.toInt()
-        const val KEY = 0xFF494B52.toInt()
-        const val PRESSED = 0xFF6B6E76.toInt()
-        const val WHITE = 0xFFFFFFFF.toInt()
+        val DARK = Colors(
+            0xFF232429.toInt(), 0xFF4C4E55.toInt(), 0xFF393B41.toInt(), 0xFF74777F.toInt(), 0xFF64676F.toInt(),
+            0xFFE9E9EC.toInt(), 0xFFFFFFFF.toInt(), 0xFF92949B.toInt(), 0xFF45474E.toInt(), 0x66000000,
+        )
+        val LIGHT = Colors(
+            0xFFD3D6DD.toInt(), 0xFFFFFFFF.toInt(), 0xFFB3B8C2.toInt(), 0xFFE4E6EB.toInt(), 0xFFFFFFFF.toInt(),
+            0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF70737B.toInt(), 0xFFB0B4BD.toInt(), 0x40000000,
+        )
 
         val EN = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         val RU = listOf("йцукенгшщзх", "фывапролджэ", "ячсмитьбю")

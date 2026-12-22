@@ -1,6 +1,6 @@
 package com.rockomnadzor.ioskeyboard
 
-import android.content.Context
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.os.Build
@@ -17,7 +17,7 @@ import kotlin.concurrent.thread
 class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var view: KeyboardView? = null
     private val correctors = ConcurrentHashMap<String, Corrector>()
-    private val prefs by lazy { getSharedPreferences("kb", Context.MODE_PRIVATE) }
+    private val settings by lazy { Settings(this) }
     private var secure = false
     private var email = false
 
@@ -25,7 +25,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var undo: Pair<String, String>? = null
     private var skipCorrection: String? = null
 
-    private val autocorrect get() = prefs.getBoolean("autocorrect", true)
+    private val autocorrect get() = settings.autocorrect
 
     override fun onCreate() {
         super.onCreate()
@@ -40,10 +40,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         assets.open("$lang.txt").bufferedReader().useLines { correctors[lang] = Corrector(it, abc) }
     }
 
-    override fun onCreateInputView(): View = KeyboardView(this, this).also {
-        it.russian = prefs.getBoolean("russian", false)
-        view = it
-    }
+    override fun onCreateInputView(): View = KeyboardView(this, this, settings).also { view = it }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -60,6 +57,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             InputType.TYPE_TEXT_VARIATION_URI,
         )
         undo = null
+        view?.applySettings()
         view?.reset(numbers = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         view?.autocorrectOn = autocorrect
         refresh()
@@ -86,7 +84,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val v = view ?: return
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo ?: return
-        val caps = !email && !secure && ic.getCursorCapsMode(info.inputType) != 0
+        val caps = settings.autoCaps && !email && !secure && ic.getCursorCapsMode(info.inputType) != 0
         v.autoShift(caps)
 
         val word = currentWord()
@@ -132,7 +130,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
         val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-        if (!secure && !email && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
+        if (settings.doubleSpace && !secure && !email && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
             ic.deleteSurroundingText(1, 0)
             ic.commitText(". ", 1)
             undo = null
@@ -188,14 +186,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onToggleAutocorrect() {
         val on = !autocorrect
-        prefs.edit().putBoolean("autocorrect", on).apply()
+        settings.autocorrect = on
         view?.autocorrectOn = on
         Toast.makeText(this, if (on) "Автоисправление включено" else "Автоисправление выключено", Toast.LENGTH_SHORT).show()
         refresh()
     }
 
     override fun onLanguage(russian: Boolean) {
-        prefs.edit().putBoolean("russian", russian).apply()
+        settings.russian = russian
         undo = null
         refresh()
     }
@@ -215,8 +213,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         Toast.makeText(this, "Голосовой ввод не найден", Toast.LENGTH_SHORT).show()
     }
 
+    override fun onSettings() {
+        startActivity(Intent(this, SetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     override fun onFeedback(source: View) {
-        source.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        getSystemService(AudioManager::class.java).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+        if (settings.vibration) source.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (settings.sound) {
+            getSystemService(AudioManager::class.java).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.6f)
+        }
     }
 }
