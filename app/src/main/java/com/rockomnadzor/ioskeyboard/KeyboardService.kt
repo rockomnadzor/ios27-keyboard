@@ -28,6 +28,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     /** Последнее автоисправление: что набрали и чем заменили (для отмены стиранием). */
     private var undo: Pair<String, String>? = null
     private var skipCorrection: String? = null
+    /** Слово, только что набранное свайпом, и другие варианты для него. */
+    private var swiped: Pair<String, List<String>>? = null
 
     private val autocorrect get() = settings.autocorrect
 
@@ -73,6 +75,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             InputType.TYPE_TEXT_VARIATION_URI,
         )
         undo = null
+        swiped = null
         view?.applySettings()
         tintSystemButtons()
         captureClip()
@@ -114,7 +117,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
         val word = currentWord()
         val c = corrector
+        val alternatives = swiped?.takeIf { it.first == word }?.second
         v.suggestions = when {
+            alternatives != null -> alternatives
             secure || email -> emptyList()
             word.isEmpty() -> if (v.russian) listOf("Я", "Привет", "Не") else listOf("I", "The", "I’m")
             c == null -> listOf("“$word”")
@@ -124,7 +129,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 (listOf("“$word”") + listOfNotNull(fix) + more).take(3)
             }
         }
-        v.highlight = if (autocorrect && word.isNotEmpty() && !secure && !email &&
+        v.highlight = if (alternatives == null && autocorrect && word.isNotEmpty() && !secure && !email &&
             v.suggestions.size > 1 && c?.correction(word) != null
         ) 1 else -1
     }
@@ -141,7 +146,33 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         undo = word to fix + separator
     }
 
+    override fun onSwipe(
+        path: List<SwipeDecoder.Point>, keys: Map<Char, SwipeDecoder.Point>,
+        keyWidth: Float, shift: Boolean, caps: Boolean,
+    ) {
+        val ic = currentInputConnection ?: return
+        val dictionary = corrector?.words ?: return
+        val found = SwipeDecoder.decode(path, keys, keyWidth, dictionary).map { word ->
+            val fixed = if (word == "i" || word.startsWith("i'")) "I" + word.drop(1) else word
+            when {
+                caps -> fixed.uppercase()
+                shift -> fixed.replaceFirstChar { it.uppercase() }
+                else -> fixed
+            }
+        }
+        val best = found.firstOrNull() ?: return
+        // пробел между словами ставится сам
+        val before = ic.getTextBeforeCursor(1, 0)?.lastOrNull()
+        val space = if (!secure && !email && before != null && (before.isLetterOrDigit() || before in ".,!?;:)»")) " " else ""
+        undo = null
+        skipCorrection = null
+        swiped = best to found.take(3)
+        ic.commitText(space + best, 1)
+        refresh()
+    }
+
     override fun onText(text: String) {
+        swiped = null
         val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
         val c = text.singleOrNull()
@@ -152,6 +183,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onSpace() {
+        swiped = null
         val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
         val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
@@ -172,6 +204,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         val last = undo
         undo = null
+        // стирание сразу после свайпа убирает всё слово
+        val whole = swiped?.first
+        swiped = null
+        if (whole != null && currentWord() == whole && ic.getSelectedText(0).isNullOrEmpty()) {
+            ic.deleteSurroundingText(whole.length, 0)
+            refresh()
+            return
+        }
         if (last != null && ic.getTextBeforeCursor(last.second.length, 0)?.toString() == last.second) {
             ic.beginBatchEdit()
             ic.deleteSurroundingText(last.second.length, 0)
@@ -206,6 +246,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         ic.commitText("$text ", 1)
         ic.endBatchEdit()
         undo = null
+        swiped = null
         refresh()
     }
 

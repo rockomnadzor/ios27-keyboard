@@ -73,6 +73,26 @@ tap 100 60
 adb exec-out screencap -p > shots/4b.png
 tap 41 242
 
+# свайп: очищаем поле и «проводим» два слова по буквам
+adb shell input keycombination 113 29; sleep 1; adb shell input keyevent 67; sleep 1
+gesture() {
+  local px py prev=""
+  for point in "$@"; do
+    read px py < <(pos ${point%,*} ${point#*,})
+    if [ -z "$prev" ]; then adb shell input motionevent DOWN $px $py
+    else
+      read ox oy <<< "$prev"
+      for k in 1 2 3; do adb shell input motionevent MOVE $((ox + (px - ox) * k / 3)) $((oy + (py - oy) * k / 3)); done
+    fi
+    prev="$px $py"
+  done
+  adb shell input motionevent UP $px $py
+  sleep 2
+}
+gesture 233,130 99,74 349,130 329,74
+gesture 61,74 329,74 137,74 349,130 118,130
+adb exec-out screencap -p > shots/4c.png
+
 # выбор стиля в настройках
 adb shell input keyevent 4; sleep 2
 adb shell input swipe 540 1900 540 900 600; sleep 2

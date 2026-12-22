@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /** Вся клавиатура рисуется на Canvas. Размеры заданы в долях макета шириной 390. */
 @SuppressLint("ViewConstructor")
@@ -33,6 +34,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         fun onLanguage(russian: Boolean)
         fun onMic()
         fun onSettings()
+        fun onSwipe(path: List<SwipeDecoder.Point>, keys: Map<Char, SwipeDecoder.Point>, keyWidth: Float, shift: Boolean, caps: Boolean)
         fun onFeedback(source: View)
     }
 
@@ -77,6 +79,12 @@ class KeyboardView(context: Context, private val listener: Listener, private val
 
     private val pressed = HashMap<Int, Key>()
     private var downX = 0f
+
+    /** Ввод свайпом: палец, его траектория и признак, что это уже свайп. */
+    private var trailPointer = -1
+    private var swiping = false
+    private val trail = ArrayList<SwipeDecoder.Point>()
+    private var trailEnd = 0L
     private var alternate: String? = null
     private var swiped = false
     private val handler = Handler(Looper.getMainLooper())
@@ -303,10 +311,29 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         }
         if (page == Page.EMOJI && emojiPanel.draw(canvas, colors)) animating = true
         if (page == Page.CLIPBOARD && clipboardPanel.draw(canvas, colors)) animating = true
-        if (settings.popup) {
+        if (settings.popup && !swiping) {
             pressed.values.lastOrNull { it.type == Type.CHAR }?.let { popup(canvas, it) }
         }
+        drawTrail(canvas)
         if (animating) postInvalidateOnAnimation()
+    }
+
+    /** След за пальцем: чем дальше от конца, тем тоньше и прозрачнее. */
+    private fun drawTrail(canvas: Canvas) {
+        if (trail.size < 2 || !(swiping || trailEnd != 0L)) return
+        var fade = 1f
+        if (!swiping) {
+            fade = 1f - progress(trailEnd, 250)
+            if (fade <= 0f) { trail.clear(); trailEnd = 0L; return }
+        }
+        val from = maxOf(1, trail.size - 40)
+        for (i in from until trail.size) {
+            val t = (i - from + 1f) / (trail.size - from)
+            stroke(colors.accent, 2f + 6f * t)
+            paint.alpha = (220 * t * fade).toInt()
+            canvas.drawLine(trail[i - 1].x, trail[i - 1].y, trail[i].x, trail[i].y, paint)
+        }
+        paint.alpha = 255
     }
 
     private fun mix(a: Int, b: Int, t: Float) = Color.argb(
@@ -540,15 +567,32 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 // быстрый набор двумя пальцами: предыдущая буква вводится сразу
                 for ((other, key) in pressed.toMap()) if (key.type == Type.CHAR || key.type == Type.SPACE) release(other)
                 val key = keyAt(event.getX(i), event.getY(i)) ?: return true
-                press(id, key, event.getX(i))
+                press(id, key, event.getX(i), event.getY(i))
             }
             MotionEvent.ACTION_MOVE -> for (p in 0 until event.pointerCount) {
                 val pid = event.getPointerId(p)
                 val key = pressed[pid] ?: continue
                 if (key.type == Type.SPACE) {
                     if (!swiped && abs(event.getX(p) - downX) > 50f * unit) swiped = true
+                } else if (pid == trailPointer && swiping) {
+                    for (h in 0 until event.historySize) {
+                        trail.add(SwipeDecoder.Point(event.getHistoricalX(p, h), event.getHistoricalY(p, h)))
+                    }
+                    trail.add(SwipeDecoder.Point(event.getX(p), event.getY(p)))
+                    invalidate()
                 } else if (key.type == Type.CHAR && alternate == null) {
                     val next = keyAt(event.getX(p), event.getY(p))
+                    if (pid == trailPointer) {
+                        trail.add(SwipeDecoder.Point(event.getX(p), event.getY(p)))
+                        // палец ушёл дальше одной клавиши — это свайп
+                        val far = hypot(event.getX(p) - trail[0].x, event.getY(p) - trail[0].y) > 36f * unit
+                        if (far && next != null && next != key && next.type == Type.CHAR) {
+                            swiping = true
+                            cancelLongPress()
+                            invalidate()
+                            continue
+                        }
+                    }
                     if (next != null && next != key && next.type == Type.CHAR) {
                         cancelLongPress()
                         pressed[pid] = next
@@ -562,11 +606,18 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         return true
     }
 
-    private fun press(id: Int, key: Key, x: Float) {
+    private fun press(id: Int, key: Key, x: Float, y: Float) {
         pressed[id] = key
         alternate = null
         popupTime = SystemClock.uptimeMillis()
         listener.onFeedback(this)
+        if (key.type == Type.CHAR && page == Page.LETTERS && settings.swipe && key.label.single().isLetter()) {
+            trailPointer = id
+            swiping = false
+            trailEnd = 0L
+            trail.clear()
+            trail.add(SwipeDecoder.Point(x, y))
+        }
         when (key.type) {
             Type.DELETE -> {
                 listener.onDelete()
@@ -603,6 +654,13 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         val key = pressed.remove(id) ?: return
         cancelLongPress()
         released[id(key)] = SystemClock.uptimeMillis()
+        if (id == trailPointer) {
+            trailPointer = -1
+            if (swiping) {
+                finishSwipe()
+                return
+            }
+        }
         when (key.type) {
             Type.DELETE -> handler.removeCallbacks(repeatDelete)
             Type.CHAR -> {
@@ -638,6 +696,21 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         invalidate()
     }
 
+    private fun finishSwipe() {
+        swiping = false
+        trailEnd = SystemClock.uptimeMillis()
+        val letters = keys.filter { it.type == Type.CHAR && it.label.single().isLetter() }
+        if (letters.isNotEmpty()) {
+            listener.onSwipe(
+                trail.toList(),
+                letters.associate { it.label.single() to SwipeDecoder.Point(it.box.centerX(), it.box.centerY()) },
+                letters.first().box.width(), shift, caps,
+            )
+            if (!caps) shift = false
+        }
+        invalidate()
+    }
+
     private fun transition(slide: Float) {
         pageTime = SystemClock.uptimeMillis()
         pageSlide = slide
@@ -662,6 +735,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
 
     private fun cancelTouches() {
         pressed.clear()
+        trailPointer = -1
+        swiping = false
+        trail.clear()
         alternate = null
         cancelLongPress()
         handler.removeCallbacks(repeatDelete)

@@ -20,6 +20,7 @@ class Settings(private val context: Context) {
     var vibration by bool("vibration", true)
     var russian by bool("russian", false)
     var clipboard by bool("clipboard", true)
+    var swipe by bool("swipe", true)
 
     /** номер в Style.ALL */
     var style by int("style", prefs.getInt("theme", 0).coerceIn(0, 1))

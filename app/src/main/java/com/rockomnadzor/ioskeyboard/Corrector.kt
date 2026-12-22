@@ -13,6 +13,9 @@ class Corrector(lines: Sequence<String>, private val alphabet: String) {
         sorted = freq.keys.toTypedArray().also { it.sort() }
     }
 
+    /** Слова с частотами, для ввода свайпом. */
+    val words: Map<String, Long> get() = freq
+
     fun known(word: String) = word.lowercase() in freq
 
     /** Самые частые слова с таким началом. */

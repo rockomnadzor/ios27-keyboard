@@ -11,7 +11,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "1.3"
+        versionName = "1.4"
     }
     signingConfigs {
         getByName("debug") {
@@ -27,6 +27,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+tasks.withType<Test> { testLogging { showStandardStreams = true } }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")

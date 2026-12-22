@@ -85,6 +85,7 @@ class SetupActivity : Activity() {
 
         root.section("Ввод",
             choice("Языки", listOf("EN и RU", "EN", "RU"), settings.languages) { settings.languages = it },
+            toggle("Ввод свайпом по буквам", settings.swipe) { settings.swipe = it },
             toggle("Подсказки", settings.suggestions) { settings.suggestions = it },
             toggle("Автоисправление", settings.autocorrect) { settings.autocorrect = it },
             toggle("Заглавная в начале предложения", settings.autoCaps) { settings.autoCaps = it },
