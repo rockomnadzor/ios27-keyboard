@@ -1,5 +1,6 @@
 package com.rockomnadzor.ioskeyboard
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
@@ -20,6 +21,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private val correctors = ConcurrentHashMap<String, Corrector>()
     private val settings by lazy { Settings(this) }
     private var secure = false
+    private val clips by lazy { ClipHistory(this) }
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
     private var email = false
 
     /** Последнее автоисправление: что набрали и чем заменили (для отмены стиранием). */
@@ -30,11 +33,23 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(clipListener)
         thread {
             load("en", "abcdefghijklmnopqrstuvwxyz'")
             load("ru", "абвгдежзийклмнопрстуфхцчшщъыьэюяё")
             view?.post { refresh() }
         }
+    }
+
+    override fun onDestroy() {
+        getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(clipListener)
+        super.onDestroy()
+    }
+
+    private fun captureClip() {
+        if (!settings.clipboard) return
+        clips.capture()
+        view?.clipsChanged()
     }
 
     private fun load(lang: String, abc: String) {
@@ -60,6 +75,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         undo = null
         view?.applySettings()
         tintSystemButtons()
+        captureClip()
         view?.reset(numbers = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         view?.autocorrectOn = autocorrect
         refresh()

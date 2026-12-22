@@ -91,6 +91,14 @@ class SetupActivity : Activity() {
             toggle("Точка по двойному пробелу", settings.doubleSpace) { settings.doubleSpace = it },
         )
 
+        root.section("Буфер обмена",
+            toggle("Сохранять историю", settings.clipboard) { settings.clipboard = it },
+            action("Очистить историю") {
+                ClipHistory(this).clear()
+                Toast.makeText(this, "Очищено, закреплённое осталось", Toast.LENGTH_SHORT).show()
+            },
+        )
+
         root.section("Отклик",
             toggle("Звук клавиш", settings.sound) { settings.sound = it },
             toggle("Вибрация", settings.vibration) { settings.vibration = it },
@@ -98,7 +106,8 @@ class SetupActivity : Activity() {
 
         root.addView(label(
             "Свайп по пробелу меняет язык, двойной тап по Shift включает Caps Lock. " +
-                "Долгое нажатие на кнопку справа от подсказок открывает настройки. " +
+                "Долгое нажатие на кнопку справа от подсказок открывает настройки. Буфер обмена — кнопка слева от подсказок " +
+                "или долгое нажатие на клавишу эмодзи. " +
                 "Настройки применяются при следующем открытии клавиатуры.", 13f, gray,
         ).apply { setPadding(dp(16), dp(16), dp(16), 0) })
 

@@ -36,9 +36,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         fun onFeedback(source: View)
     }
 
-    private enum class Type { CHAR, SHIFT, DELETE, MODE, SYMBOLS, SPACE, ENTER, EMOJI, MIC, SUGGESTION, TOGGLE, ABC, TAB }
+    private enum class Type { CHAR, SHIFT, DELETE, MODE, SYMBOLS, SPACE, ENTER, EMOJI, MIC, CLIPBOARD, SUGGESTION, TOGGLE, ABC, TAB }
     private class Key(val type: Type, val label: String, val box: RectF, val index: Int = 0)
-    private enum class Page { LETTERS, NUMBERS, SYMBOLS, EMOJI }
+    private enum class Page { LETTERS, NUMBERS, SYMBOLS, EMOJI, CLIPBOARD }
 
     var russian = false
     private var colors = settings.current
@@ -67,6 +67,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private var lastShiftTap = 0L
     private var backdrop: LinearGradient? = null
     private var backdropHeight = 0
+    private val clipboardPanel = ClipboardPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this) })
     private val emojiPanel = EmojiPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this) })
 
     private var keys: List<Key> = emptyList()
@@ -174,9 +175,10 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private fun rebuild() {
         if (width == 0) return
         val list = ArrayList<Key>()
-        if (page == Page.EMOJI) buildEmoji(list) else {
+        if (page == Page.EMOJI) buildEmoji(list) else if (page == Page.CLIPBOARD) buildClipboard(list) else {
             if (settings.suggestions) {
-                for (i in 0 until 3) list.add(Key(Type.SUGGESTION, suggestions.getOrElse(i) { "" }, box(4f + i * 118f, 4f, 118f, 40f), i))
+                list.add(Key(Type.CLIPBOARD, "", box(4f, 4f, 36f, 40f)))
+                for (i in 0 until 3) list.add(Key(Type.SUGGESTION, suggestions.getOrElse(i) { "" }, box(41f + i * 105.5f, 4f, 105.5f, 40f), i))
                 list.add(Key(Type.TOGGLE, "", box(358f, 4f, 30f, 40f)))
             }
             when (page) {
@@ -222,6 +224,18 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         list.add(Key(Type.DELETE, "", box(339f, ROW3, 45f, KEY_H)))
     }
 
+    private fun buildClipboard(list: MutableList<Key>) {
+        list.add(Key(Type.ABC, if (russian) "АБВ" else "ABC", box(6f, ROW4, 70f, KEY_H)))
+        list.add(Key(Type.SPACE, "", box(82f, ROW4, 226f, KEY_H)))
+        list.add(Key(Type.DELETE, "", box(314f, ROW4, 70f, KEY_H)))
+        clipboardPanel.layout(box(8f, 4f - offsetY, 374f, ROW4 + offsetY - 8f), unit)
+    }
+
+    /** Буфер изменился, пока панель открыта. */
+    fun clipsChanged() {
+        if (page == Page.CLIPBOARD) clipboardPanel.refresh()
+    }
+
     private fun buildEmoji(list: MutableList<Key>) {
         list.add(Key(Type.ABC, if (russian) "АБВ" else "ABC", box(4f, ROW4, 44f, KEY_H)))
         emojiPanel.icons.forEachIndexed { i, icon -> list.add(Key(Type.TAB, icon, box(50f + i * 29f, ROW4, 29f, KEY_H), i)) }
@@ -265,9 +279,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height + r, r, r, paint)
         paint.shader = null
 
-        if (page != Page.EMOJI && settings.suggestions) {
+        if (page != Page.EMOJI && page != Page.CLIPBOARD && settings.suggestions) {
             paint.color = colors.divider
-            for (x in floatArrayOf(122f, 240f, 357f)) canvas.drawRect(box(x, 12f, 1f, 24f), paint)
+            for (x in floatArrayOf(40f, 146f, 251f, 357f)) canvas.drawRect(box(x, 12f, 1f, 24f), paint)
         }
 
         // появление новой раскладки: проявление и небольшой сдвиг
@@ -288,6 +302,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             } else draw(canvas, key)
         }
         if (page == Page.EMOJI && emojiPanel.draw(canvas, colors)) animating = true
+        if (page == Page.CLIPBOARD && clipboardPanel.draw(canvas, colors)) animating = true
         if (settings.popup) {
             pressed.values.lastOrNull { it.type == Type.CHAR }?.let { popup(canvas, it) }
         }
@@ -369,6 +384,11 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 text(canvas, key.label, cx, cy, 16f, colors.text, key.box.width() - 12f * unit)
             }
             Type.TOGGLE -> toggleIcon(canvas, cx, cy)
+            Type.CLIPBOARD -> {
+                if (glow > 0f) background(canvas, RectF(key.box).apply { inset(2f * unit, 4f * unit) },
+                    mix(colors.key and 0x00FFFFFF, colors.key, glow), false)
+                clipboardIcon(canvas, cx, cy)
+            }
             Type.TAB -> {
                 if (key.index == emojiPanel.current) {
                     background(canvas, RectF(key.box).apply { inset(0f, 6f * unit) }, colors.key, false)
@@ -461,6 +481,14 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         canvas.drawPath(path(cx, cy, -5f, -3f, -10f, 2f, -5f, 7f), paint)
     }
 
+    private fun clipboardIcon(canvas: Canvas, cx: Float, cy: Float) {
+        stroke(colors.text, 1.4f)
+        canvas.drawRoundRect(cx - 7f * unit, cy - 8f * unit, cx + 7f * unit, cy + 10f * unit, 2.5f * unit, 2.5f * unit, paint)
+        canvas.drawRoundRect(cx - 3.5f * unit, cy - 11f * unit, cx + 3.5f * unit, cy - 6f * unit, 1.5f * unit, 1.5f * unit, paint)
+        canvas.drawLine(cx - 3.5f * unit, cy - 1f * unit, cx + 3.5f * unit, cy - 1f * unit, paint)
+        canvas.drawLine(cx - 3.5f * unit, cy + 4f * unit, cx + 3.5f * unit, cy + 4f * unit, paint)
+    }
+
     private fun toggleIcon(canvas: Canvas, cx: Float, cy: Float) {
         val color = if (autocorrectOn) colors.text else colors.hint
         stroke(color, 1.4f)
@@ -504,6 +532,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (page == Page.EMOJI && emojiPanel.touch(event)) return true
+        if (page == Page.CLIPBOARD && clipboardPanel.touch(event)) return true
         val i = event.actionIndex
         val id = event.getPointerId(i)
         when (event.actionMasked) {
@@ -551,6 +580,10 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 lastShiftTap = now
             }
             Type.SPACE -> { downX = x; swiped = false }
+            Type.EMOJI -> longPress = Runnable {
+                pressed.remove(id)
+                switchTo(Page.CLIPBOARD)
+            }.also { handler.postDelayed(it, 400) }
             Type.TOGGLE -> longPress = Runnable {
                 pressed.remove(id)
                 listener.onSettings()
@@ -595,6 +628,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             Type.SYMBOLS -> switchTo(if (page == Page.NUMBERS) Page.SYMBOLS else Page.NUMBERS)
             Type.EMOJI -> switchTo(if (page == Page.EMOJI) Page.LETTERS else Page.EMOJI)
             Type.ABC -> switchTo(Page.LETTERS)
+            Type.CLIPBOARD -> switchTo(Page.CLIPBOARD)
             Type.TAB -> emojiPanel.jump(key.index)
             Type.SUGGESTION -> if (key.label.isNotEmpty()) listener.onSuggestion(key.index)
             Type.TOGGLE -> listener.onToggleAutocorrect()
@@ -613,6 +647,8 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private fun switchTo(next: Page) {
         transition(0f)
         emojiPanel.reset()
+        clipboardPanel.reset()
+        if (next == Page.CLIPBOARD) clipboardPanel.open()
         if (next == Page.EMOJI) emojiPanel.open()
         page = next
         rebuild()
