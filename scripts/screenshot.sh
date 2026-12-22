@@ -28,3 +28,17 @@ sleep 6
 adb exec-out screencap -p > shots/1.png
 adb shell dumpsys input_method | grep -E "mInputShown|mCurMethodId|mCurId" || true
 adb logcat -d | grep -E "AndroidRuntime|ioskeyboard" | tail -40 || true
+
+# набор текста: координаты в единицах макета (ширина 390)
+NAV=132
+tap() { read PX PY < <(python3 -c "u=$W/390; print(int($1*u), int($H-$NAV-316*u+$2*u))"); adb shell input tap $PX $PY; sleep 1; }
+tap 233 131; tap 99 74; tap 349 131; tap 349 131; tap 349 131; tap 329 74
+adb exec-out screencap -p > shots/2.png
+tap 198 240
+tap 40 290
+adb exec-out screencap -p > shots/3.png
+tap 40 290
+read A B < <(python3 -c "u=$W/390; print(int(140*u), int($H-$NAV-316*u+240*u))")
+adb shell input swipe $A $B $((A + 400)) $B 200
+sleep 2
+adb exec-out screencap -p > shots/4.png

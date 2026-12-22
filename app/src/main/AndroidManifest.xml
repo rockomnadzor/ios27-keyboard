@@ -4,7 +4,8 @@
     <application
         android:label="iOS 27 Keyboard"
         android:icon="@drawable/icon"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <activity
             android:name=".SetupActivity"
             android:exported="true"

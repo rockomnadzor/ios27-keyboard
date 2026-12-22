@@ -126,8 +126,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             list.add(Key(Type.SPACE, "", box(104f, ROW4, 188f, KEY_H)))
             list.add(Key(Type.ENTER, "", box(298f, ROW4, 86f, KEY_H)))
         }
-        list.add(Key(Type.EMOJI, "", box(16f, 238f, 48f, 40f)))
-        list.add(Key(Type.MIC, "", box(326f, 238f, 48f, 40f)))
+        list.add(Key(Type.EMOJI, "", box(16f, 270f, 48f, 40f)))
+        list.add(Key(Type.MIC, "", box(326f, 270f, 48f, 40f)))
         keys = list
         invalidate()
     }
@@ -162,11 +162,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun buildEmoji(list: MutableList<Key>) {
         EMOJI[emojiTab].split(' ').forEachIndexed { i, e ->
-            list.add(Key(Type.CHAR, e, box(7f + (i % 8) * 47f, 8f + (i / 8) * 36f, 47f, 36f), -1))
+            list.add(Key(Type.CHAR, e, box(7f + (i % 8) * 47f, 8f + (i / 8) * 42f, 47f, 42f), -1))
         }
-        list.add(Key(Type.ABC, if (russian) "АБВ" else "ABC", box(6f, 192f, 52f, 36f)))
-        EMOJI.forEachIndexed { i, s -> list.add(Key(Type.TAB, s.substringBefore(' '), box(64f + i * 44f, 192f, 44f, 36f), i)) }
-        list.add(Key(Type.DELETE, "", box(332f, 192f, 52f, 36f)))
+        list.add(Key(Type.ABC, if (russian) "АБВ" else "ABC", box(6f, 222f, 52f, 36f)))
+        EMOJI.forEachIndexed { i, s -> list.add(Key(Type.TAB, s.substringBefore(' '), box(64f + i * 44f, 222f, 44f, 36f), i)) }
+        list.add(Key(Type.DELETE, "", box(332f, 222f, 52f, 36f)))
     }
 
     // ---------- рисование ----------
@@ -195,7 +195,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 text(canvas, key.label, cx, cy, 26f)
             } else {
                 background(canvas, key.box, if (down) PRESSED else KEY)
-                text(canvas, shown(key.label), cx, cy, if (russian && page == Page.LETTERS) 20f else 21f)
+                // на клавишах всегда заглавные, как на макете iOS 27
+                text(canvas, if (page == Page.LETTERS) key.label.uppercase() else key.label, cx, cy, if (russian && page == Page.LETTERS) 20f else 21f)
             }
             Type.SHIFT -> {
                 val on = shift || caps
@@ -467,7 +468,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private companion object {
         const val WIDTH = 390f
-        const val HEIGHT = 286f
+        const val HEIGHT = 316f
         const val KEY_H = 45f
         const val PITCH = 57f
         const val ROW1 = 52f

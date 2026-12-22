@@ -4,10 +4,12 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.text.InputType
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -18,7 +20,6 @@ class SetupActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad * 2, pad, pad)
-            fitsSystemWindows = true
         }
         root.addView(TextView(this).apply {
             text = "iOS 27 Keyboard"
@@ -39,6 +40,8 @@ class SetupActivity : Activity() {
             hint = "3. Проверь здесь"
             setHintTextColor(Color.GRAY)
             minLines = 3
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
         })
         root.addView(TextView(this).apply {
             text = "Свайп по пробелу — смена языка EN/RU.\n" +
@@ -47,6 +50,9 @@ class SetupActivity : Activity() {
                 "Кнопка справа от подсказок — вкл/выкл автоисправление."
             setPadding(0, pad, 0, 0)
         })
-        setContentView(root)
+        setContentView(FrameLayout(this).apply {
+            fitsSystemWindows = true
+            addView(root)
+        })
     }
 }
