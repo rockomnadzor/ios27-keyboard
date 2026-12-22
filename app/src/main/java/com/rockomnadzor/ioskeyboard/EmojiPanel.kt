@@ -70,7 +70,7 @@ class EmojiPanel(
         val list = listOf("Недавние" to recent) + all.map { it.title to it.items }
         sections = list.map { (title, items) ->
             val top = y
-            y += HEADER * unit
+            if (items.isNotEmpty()) y += HEADER * unit
             val cells = items.mapIndexed { i, e -> Cell(e, (i % COLUMNS) * cellW, y + (i / COLUMNS) * cellH) }
             y += ((items.size + COLUMNS - 1) / COLUMNS) * cellH
             Section(title, top, cells)
@@ -78,11 +78,11 @@ class EmojiPanel(
         contentHeight = y
     }
 
-    /** Открытие панели: если есть недавние, начинаем с них, иначе со смайлов. */
+    /** Открытие панели с начала: недавние, а если их нет, то смайлы. */
     fun open() {
         build()
         scroller.forceFinished(true)
-        scroll = if (settings.recentEmoji.isEmpty()) sections.getOrNull(1)?.top ?: 0f else 0f
+        scroll = 0f
     }
 
     fun jump(index: Int) {
@@ -108,6 +108,7 @@ class EmojiPanel(
         val to = scroll + area.height()
         for (section in sections) {
             if (section.top > to) break
+            if (section.cells.isEmpty()) continue
             paint.typeface = Typeface.DEFAULT_BOLD
             paint.textSize = 11f * unit
             paint.textAlign = Paint.Align.LEFT

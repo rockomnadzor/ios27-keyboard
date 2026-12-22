@@ -8,6 +8,7 @@ import android.text.InputType
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -58,9 +59,17 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         )
         undo = null
         view?.applySettings()
+        tintSystemButtons()
         view?.reset(numbers = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         view?.autocorrectOn = autocorrect
         refresh()
+    }
+
+    /** На светлых стилях системные кнопки под клавиатурой должны быть тёмными. */
+    private fun tintSystemButtons() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.window?.insetsController?.setSystemBarsAppearance(if (settings.dark) 0 else light, light)
     }
 
     override fun onUpdateSelection(
