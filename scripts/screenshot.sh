@@ -14,8 +14,14 @@ mkdir -p shots
 SIZE=$(adb shell wm size | awk '{print $3}' | tr -d '\r')
 W=${SIZE%x*}; H=${SIZE#*x}
 # тап по полю ввода (первое касание фокусирует и открывает клавиатуру)
-adb shell uiautomator dump /sdcard/ui.xml
-adb pull /sdcard/ui.xml /tmp/ui.xml
+for i in $(seq 20); do
+  adb shell uiautomator dump /sdcard/ui.xml || true
+  adb pull /sdcard/ui.xml /tmp/ui.xml || true
+  grep -q 'android.widget.EditText' /tmp/ui.xml && break
+  adb exec-out screencap -p > shots/0.png
+  sleep 3
+done
+adb logcat -d | grep -A20 "FATAL EXCEPTION" | head -40 || true
 read X Y < <(python3 - <<'PY'
 import re
 x = open('/tmp/ui.xml').read()
