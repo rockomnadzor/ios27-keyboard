@@ -71,8 +71,10 @@ class SetupActivity : Activity() {
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
         })
 
+        root.section("Стиль клавиатуры", styles())
+
         root.section("Оформление",
-            choice("Тема", listOf("Тёмная", "Светлая", "Авто"), settings.theme) { settings.theme = it; rebuild() },
+            toggle("Светлая/тёмная iOS как в системе", settings.followSystem) { settings.followSystem = it; rebuild() },
             choice("Высота клавиш", listOf("Низкие", "Обычные", "Высокие"), settings.height) { settings.height = it },
             toggle("Заглавные буквы на клавишах", settings.uppercaseKeys) { settings.uppercaseKeys = it },
             toggle("Анимации", settings.animations) { settings.animations = it },
@@ -189,6 +191,35 @@ class SetupActivity : Activity() {
             }
             addView(bar, LinearLayout.LayoutParams(-1, -2))
         }
+
+    /** Карточки стилей с миниатюрами, по две в ряд. */
+    private fun styles() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        Style.ALL.withIndex().chunked(2).forEach { pair ->
+            val line = LinearLayout(context)
+            pair.forEach { (i, style) ->
+                val selected = !settings.followSystem && settings.style == i
+                line.addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    background = round(0, 12).apply { if (selected) setStroke(dp(2), blue) }
+                    addView(StylePreview(context, style, font), LinearLayout.LayoutParams(-1, dp(92)))
+                    addView(label(style.name, 13f, if (selected) blue else main).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(6), 0, 0)
+                    })
+                    setOnClickListener {
+                        settings.style = i
+                        settings.followSystem = false
+                        rebuild()
+                    }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            if (pair.size == 1) line.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(line, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
 
     private fun pickFont() {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {

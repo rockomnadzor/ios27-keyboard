@@ -20,20 +20,28 @@ class Settings(private val context: Context) {
     var vibration by bool("vibration", true)
     var russian by bool("russian", false)
 
-    /** 0 тёмная, 1 светлая, 2 как в системе */
-    var theme by int("theme", 0)
+    /** номер в Style.ALL */
+    var style by int("style", prefs.getInt("theme", 0).coerceIn(0, 1))
+    /** светлая или тёмная iOS по настройке системы */
+    var followSystem by bool("followsystem", prefs.getInt("theme", 0) == 2)
     /** 0 низкая, 1 обычная, 2 высокая */
     var height by int("height", 1)
     /** 0 EN и RU, 1 только EN, 2 только RU */
     var languages by int("languages", 0)
 
-    val dark: Boolean
-        get() = when (theme) {
-            0 -> true
-            1 -> false
-            else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+    var recentEmoji: List<String>
+        get() = prefs.getString("recent", "").orEmpty().split(' ').filter { it.isNotEmpty() }
+        set(value) = prefs.edit().putString("recent", value.joinToString(" ")).apply()
+
+    val current: Style
+        get() {
+            if (!followSystem) return Style.ALL.getOrElse(style) { Style.ALL[0] }
+            val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
+            return Style.ALL[if (night) Style.DARK_INDEX else Style.LIGHT_INDEX]
         }
+
+    val dark get() = current.dark
 
     val customFont get() = File(context.filesDir, "custom_font")
 

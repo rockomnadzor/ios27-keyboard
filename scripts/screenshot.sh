@@ -43,14 +43,38 @@ tap() { adb shell input tap $(pos $1 $2); sleep 1; }
 tap 233 130; tap 99 74; tap 349 130; tap 349 130; tap 349 130; tap 329 74
 adb exec-out screencap -p > shots/2.png
 tap 195 242
+# эмодзи: смайлы, прокрутка, раздел людей и выбор цвета кожи
 tap 81 242
 adb exec-out screencap -p > shots/3.png
-tap 32 242
-read A B < <(pos 130 242)
-adb shell input swipe $A $B $((A + 400)) $B 200
-sleep 2
+read A B < <(pos 195 180); read C D < <(pos 195 40)
+adb shell input swipe $A $B $C $D 150; sleep 2
 adb exec-out screencap -p > shots/4.png
+tap 122 242; sleep 1
+read A B < <(pos 30 45)
+adb shell input swipe $A $B $A $B 900 &
+sleep 0.7; adb exec-out screencap -p > shots/5.png; wait
+sleep 1
+tap 26 242
 
-# экран настроек и светлая тема
+# выбор стиля в настройках
 adb shell input keyevent 4; sleep 2
-adb exec-out screencap -p > shots/5.png
+adb shell input swipe 540 1900 540 900 600; sleep 2
+adb exec-out screencap -p > shots/6.png
+style() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null
+  read SX SY < <(NAME="$1" python3 -c "
+import re,os
+m=re.search('text=\"'+os.environ['NAME']+'\"[^>]*bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"',open('/tmp/ui.xml').read())
+a,b,c,d=map(int,m.groups()); print((a+c)//2,(b+d)//2)")
+  adb shell input tap $SX $SY; sleep 2
+}
+shot_style() {
+  style "$1"
+  adb shell input swipe 540 700 540 2000 200; sleep 1; adb shell input swipe 540 700 540 2000 200; sleep 2
+  adb shell input tap $X $Y; sleep 4
+  adb exec-out screencap -p > shots/$2.png
+  adb shell input keyevent 4; sleep 2
+  adb shell input swipe 540 1900 540 900 600; sleep 2
+}
+shot_style "Жидкое стекло" 7
+shot_style "Сакура" 8
