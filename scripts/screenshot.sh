@@ -3,6 +3,7 @@
 set -ex
 APK=app/build/outputs/apk/debug/app-debug.apk
 IME=com.rockomnadzor.ioskeyboard/.KeyboardService
+adb logcat -G 16M
 adb install "$APK"
 for i in $(seq 30); do adb shell ime list -a -s | grep -q ioskeyboard && break; sleep 2; done
 adb shell ime enable $IME
