@@ -56,6 +56,12 @@ adb exec-out screencap -p > shots/3.png
 read A B < <(pos 195 180); read C D < <(pos 195 40)
 adb shell input swipe $A $B $C $D 150; sleep 2
 adb exec-out screencap -p > shots/4.png
+tap 122 242; sleep 1
+read A B < <(pos 30 45)
+adb shell input swipe $A $B $A $B 900 &
+sleep 0.7; adb exec-out screencap -p > shots/5.png; wait
+sleep 1
+tap 26 242
 
 # буфер обмена: копируем набранное, открываем панель и вставляем
 adb shell input keycombination 113 29; sleep 1
@@ -66,12 +72,6 @@ adb exec-out screencap -p > shots/4a.png
 tap 100 60
 adb exec-out screencap -p > shots/4b.png
 tap 41 242
-tap 122 242; sleep 1
-read A B < <(pos 30 45)
-adb shell input swipe $A $B $A $B 900 &
-sleep 0.7; adb exec-out screencap -p > shots/5.png; wait
-sleep 1
-tap 26 242
 
 # выбор стиля в настройках
 adb shell input keyevent 4; sleep 2
