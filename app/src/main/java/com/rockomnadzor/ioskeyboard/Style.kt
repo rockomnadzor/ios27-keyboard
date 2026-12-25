@@ -21,19 +21,6 @@ class Style(
     /** стеклянные клавиши с бликом и цветными пятнами на фоне */
     val gloss: Boolean = false,
 ) {
-    /** Два цвета мягкого свечения на фоне; первый также подсвечивает нажатия. */
-    val aura: Pair<Int, Int>
-        get() = when (name) {
-            "iOS тёмная" -> 0xFF4D8DFF.toInt() to 0xFF9B5CFF.toInt()
-            "iOS светлая" -> 0xFF3D8BFF.toInt() to 0xFFFF7AB6.toInt()
-            "AMOLED" -> 0xFF7C5CFF.toInt() to 0xFF00C2FF.toInt()
-            "Жидкое стекло", "Фото" -> 0xFF8FD0FF.toInt() to 0xFFFF8FD8.toInt()
-            "Стекло: аврора" -> 0xFFFF5FD2.toInt() to 0xFF5FE1FF.toInt()
-            "Стекло: лагуна" -> 0xFF7FFFE0.toInt() to 0xFF5AA8FF.toInt()
-            "Material" -> 0xFFA8C7FA.toInt() to 0xFFD0BCFF.toInt()
-            else -> accent to special
-        }
-
     companion object {
         private fun c(v: Long) = v.toInt()
 

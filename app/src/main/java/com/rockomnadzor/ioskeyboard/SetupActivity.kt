@@ -85,7 +85,6 @@ class SetupActivity : Activity() {
             toggle("Заглавные буквы на клавишах", settings.uppercaseKeys) { settings.uppercaseKeys = it },
             toggle("Анимации", settings.animations) { settings.animations = it },
             toggle("Объёмный дизайн", settings.rich) { settings.rich = it },
-            toggle("Подсветка нажатий", settings.keyGlow) { settings.keyGlow = it },
             toggle("Увеличение буквы при нажатии", settings.popup) { settings.popup = it },
             toggle("Ряд цифр сверху", settings.numberRow) { settings.numberRow = it },
             toggle("Маленькие цифры на верхних буквах", settings.hints) { settings.hints = it },

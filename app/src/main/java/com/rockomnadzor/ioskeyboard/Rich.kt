@@ -4,11 +4,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 
-/** Объёмная отрисовка: тени, градиентные клавиши, кромки и свечение. Общая для всех стилей. */
+/** Объёмная отрисовка: тени, градиентные клавиши, кромки. Общая для всех стилей. */
 class Rich {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
     private val box = RectF()
@@ -61,27 +60,6 @@ class Rich {
         canvas.drawRoundRect(box, radius, radius, paint)
         paint.shader = null
         paint.style = Paint.Style.FILL
-    }
-
-    /** Ореол вокруг нажатой клавиши и свет внутри неё. */
-    fun glow(canvas: Canvas, key: RectF, radius: Float, color: Int, amount: Float, unit: Float) {
-        if (amount <= 0f) return
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
-        for (i in 1..4) {
-            paint.strokeWidth = 2.2f * unit
-            paint.color = color
-            paint.alpha = (amount * 120 / (i * i * 0.6f + 0.4f)).toInt().coerceAtMost(255)
-            box.set(key)
-            box.inset(-(i - 0.5f) * 1.7f * unit, -(i - 0.5f) * 1.7f * unit)
-            canvas.drawRoundRect(box, radius + i * 1.7f * unit, radius + i * 1.7f * unit, paint)
-        }
-        paint.style = Paint.Style.FILL
-        paint.color = -1
-        paint.shader = RadialGradient(key.centerX(), key.bottom, maxOf(key.width(), key.height()),
-            (color and 0x00FFFFFF) or ((amount * 170).toInt() shl 24), color and 0x00FFFFFF, Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(key, radius, radius, paint)
-        paint.shader = null
     }
 
     companion object {

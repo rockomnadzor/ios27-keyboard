@@ -78,8 +78,6 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private var blobs: List<RadialGradient>? = null
     private var blobHeight = 0
     private val rich = Rich()
-    private var aura: List<RadialGradient>? = null
-    private var auraHeight = 0
     private val clip = Path()
     private val extra get() = if (settings.numberRow) 44f else 0f
     private val clipboardPanel = ClipboardPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this, 0) })
@@ -166,7 +164,6 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         colors = settings.current
         backdrop = null
         blobs = null
-        aura = null
         rich.clear()
         typeface = settings.typeface()
         photo = if (settings.photo.exists()) BitmapFactory.decodeFile(settings.photo.path) else null
@@ -350,7 +347,6 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height + r, r, r, paint)
         paint.shader = null
         drawBackdrop(canvas, r)
-        if (settings.rich) drawAura(canvas, r)
 
         if (page != Page.EMOJI && page != Page.CLIPBOARD && settings.suggestions) {
             paint.color = colors.divider
@@ -421,42 +417,6 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             paint.shader = null
         }
         canvas.restoreToCount(save)
-    }
-
-    /** Цветное свечение из углов и светящаяся кромка сверху. */
-    private fun drawAura(canvas: Canvas, r: Float) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val (first, second) = colors.aura
-        if (aura == null || auraHeight != height) {
-            auraHeight = height
-            val strength = when {
-                photo != null || colors.gloss -> 0x1E
-                colors.dark -> 0x52
-                else -> 0x38
-            }
-            fun light(x: Float, y: Float, radius: Float, color: Int) = RadialGradient(
-                x, y, radius, (color and 0x00FFFFFF) or (strength shl 24), color and 0x00FFFFFF, Shader.TileMode.CLAMP)
-            aura = listOf(light(0f, h, w * 0.75f, first), light(w, h * 0.1f, w * 0.7f, second),
-                light(w * 0.5f, h * 1.15f, w * 0.55f, second))
-        }
-        val save = canvas.save()
-        clip.reset()
-        clip.addRoundRect(0f, 0f, w, h + r, r, r, Path.Direction.CW)
-        canvas.clipPath(clip)
-        paint.style = Paint.Style.FILL
-        paint.color = -1
-        aura?.forEach {
-            paint.shader = it
-            canvas.drawRect(0f, 0f, w, h, paint)
-        }
-        canvas.restoreToCount(save)
-        stroke(-1, 1.4f)
-        paint.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(first and 0x00FFFFFF, first, -1, second,
-            second and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(unit * 0.7f, unit * 0.7f, w - unit * 0.7f, h + r, r, r, paint)
-        paint.shader = null
-        paint.style = Paint.Style.FILL
     }
 
     /** След за пальцем: чем дальше от конца, тем тоньше и прозрачнее. */
@@ -586,12 +546,6 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 }
                 text(canvas, key.label, cx, cy, 18f)
             }
-        }
-        // подсветка поверх клавиши: ореол и свет снизу
-        if (settings.keyGlow && glow > 0f && key.type != Type.SUGGESTION && key.type != Type.TAB &&
-            key.type != Type.CLIPBOARD && key.type != Type.TOGGLE && trackpad == -1
-        ) {
-            rich.glow(canvas, key.box, colors.radius * unit, colors.aura.first, glow, unit)
         }
         canvas.restoreToCount(save)
     }
