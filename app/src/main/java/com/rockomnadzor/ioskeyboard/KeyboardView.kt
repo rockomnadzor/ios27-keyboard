@@ -614,8 +614,8 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private fun variantsFor(key: Key): List<String> {
         val own = VARIANTS[key.label].orEmpty()
         val digit = hint(key) ?: return own
-        // у букв с вариантами (ё, à) первым остаётся вариант, у остальных — цифра
-        return if (own.isEmpty()) listOf(digit) else own + digit
+        // подсказанная цифра вводится сразу; исключение — «е», где привычнее получить «ё»
+        return if (key.label == "е") own + digit else listOf(digit) + own
     }
 
     private fun showVariants(key: Key) {

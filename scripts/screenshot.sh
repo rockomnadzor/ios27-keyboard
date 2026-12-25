@@ -99,7 +99,7 @@ hold() { read HX HY < <(pos $1 $2); adb shell input motionevent DOWN $HX $HY; sl
 clear_field
 adb shell input text "25*4="; sleep 2
 adb exec-out screencap -p > shots/a-calc.png
-tap 195 24
+tap 93 24
 adb exec-out screencap -p > shots/b-calc-done.png
 clear_field
 hold 87 74
@@ -131,6 +131,21 @@ adb exec-out screencap -p > shots/f-glass-numbers.png
 prefs '<int name="style" value="12" /><int name="onehand" value="2" />'
 adb exec-out screencap -p > shots/g-onehand.png
 adb logcat -d | grep -A30 "FATAL EXCEPTION" | head -50 || true
+prefs ''
+
+# своё фото на фоне: кладём тестовую картинку прямо в файлы приложения
+python3 -c "
+import zlib,struct
+w,h=600,400
+raw=b''.join(b'\x00'+b''.join(bytes((x*255//w, y*255//h, 160 if (x//60+y//60)%2 else 60)) for x in range(w)) for y in range(h))
+c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+open('/tmp/bg.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))
+"
+adb push /tmp/bg.png /data/local/tmp/bg.png >/dev/null
+adb shell "run-as com.rockomnadzor.ioskeyboard sh -c 'mkdir -p files; cat /data/local/tmp/bg.png > files/background.jpg'"
+prefs ''
+adb exec-out screencap -p > shots/h-photo.png
+adb shell "run-as com.rockomnadzor.ioskeyboard rm files/background.jpg"
 prefs ''
 
 # выбор стиля в настройках
