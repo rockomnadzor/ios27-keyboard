@@ -20,6 +20,15 @@ for i in $(seq 20); do
   adb shell uiautomator dump /sdcard/ui.xml || true
   adb pull /sdcard/ui.xml /tmp/ui.xml || true
   grep -q 'android.widget.EditText' /tmp/ui.xml && break
+  # закрываем «… isn't responding», если успел появиться
+  if grep -q 'android:id/aerr_close' /tmp/ui.xml; then
+    read CX CY < <(python3 -c "
+import re
+m=re.search(r'resource-id=\"android:id/aerr_close\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',open('/tmp/ui.xml').read())
+a,b,c,d=map(int,m.groups()); print((a+c)//2,(b+d)//2)")
+    adb shell input tap $CX $CY; sleep 2
+    adb shell am start -W -n com.rockomnadzor.ioskeyboard/.SetupActivity
+  fi
   adb exec-out screencap -p > shots/0.png
   sleep 3
 done
