@@ -48,12 +48,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk ios27-keyboard.apk
-          gh release create "v2.2-${GITHUB_RUN_NUMBER}" ios27-keyboard.apk --title "iOS 27 Keyboard 2.2 (${GITHUB_RUN_NUMBER})" --notes "APK" --target "$GITHUB_SHA"
+          gh release create "v2.3-${GITHUB_RUN_NUMBER}" ios27-keyboard.apk --title "iOS 27 Keyboard 2.3 (${GITHUB_RUN_NUMBER})" --notes "APK" --target "$GITHUB_SHA"
       - name: Publish result branch
         if: always()
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk out/ios27-keyboard.apk || true
           cp shots/*.png out/ || true
+          cp shots/*.mp4 out/ || true
           cd out
           git init -q -b build
           git config user.name github-actions

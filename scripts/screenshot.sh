@@ -195,3 +195,39 @@ shot_style() {
 }
 shot_style "Жидкое стекло" 7
 shot_style "Сакура" 8
+
+# 2.3: стеклянные переключатели в настройках, покой, под пальцем и запись движения
+adb shell am force-stop com.rockomnadzor.ioskeyboard
+adb shell ime set $IME
+adb shell am start -W -n com.rockomnadzor.ioskeyboard/.SetupActivity; sleep 4
+find_switch() {
+  for i in $(seq 25); do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null
+    if read QX QY < <(NAME="$1" python3 -c "
+import re,os,sys
+m=re.search('content-desc=\"'+os.environ['NAME']+'\"[^>]*bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"',open('/tmp/ui.xml').read())
+if not m: sys.exit()
+a,b,c,d=map(int,m.groups())
+if b>400 and d<1900: print((a+c)//2,(b+d)//2)") && [ -n "$QX" ]; then return 0; fi
+    adb shell input swipe 540 1700 540 1100 500; sleep 1
+  done
+  return 1
+}
+find_switch "Анимации"
+adb exec-out screencap -p > shots/s-rest.png
+adb shell screenrecord --time-limit 9 /sdcard/switch.mp4 &
+sleep 1.5
+# тап, потом медленно тянем туда и обратно
+adb shell input tap $QX $QY; sleep 1.2
+adb shell input tap $QX $QY; sleep 1.2
+adb shell input swipe $((QX + 40)) $QY $((QX - 90)) $QY 1500; sleep 1
+adb shell input swipe $((QX - 40)) $QY $((QX + 90)) $QY 1500; sleep 1
+wait
+adb pull /sdcard/switch.mp4 shots/switch.mp4 || true
+adb shell input motionevent DOWN $((QX + 30)) $QY; sleep 0.7
+adb exec-out screencap -p > shots/s-press-on.png
+adb shell input motionevent MOVE $((QX - 10)) $QY; sleep 0.5
+adb exec-out screencap -p > shots/s-press-mid.png
+adb shell input motionevent UP $((QX - 90)) $QY; sleep 1
+adb exec-out screencap -p > shots/s-off.png
+adb logcat -d | grep -A30 "FATAL EXCEPTION" | head -50 || true

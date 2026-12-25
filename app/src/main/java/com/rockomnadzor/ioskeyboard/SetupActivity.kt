@@ -2,7 +2,6 @@ package com.rockomnadzor.ioskeyboard
 
 import android.app.Activity
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -15,7 +14,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.provider.Settings as SystemSettings
@@ -80,7 +78,7 @@ class SetupActivity : Activity() {
         )
 
         root.section("Оформление",
-            toggle("Светлая/тёмная iOS как в системе", settings.followSystem) { settings.followSystem = it; rebuild() },
+            toggle("Светлая/тёмная iOS как в системе", settings.followSystem) { settings.followSystem = it; window.decorView.postDelayed({ rebuild() }, 450) },
             choice("Высота клавиш", listOf("Низкие", "Обычные", "Высокие"), settings.height) { settings.height = it },
             toggle("Заглавные буквы на клавишах", settings.uppercaseKeys) { settings.uppercaseKeys = it },
             toggle("Анимации", settings.animations) { settings.animations = it },
@@ -188,18 +186,15 @@ class SetupActivity : Activity() {
         setOnClickListener { run() }
     }
 
-    @Suppress("UseSwitchCompatOrMaterialCode")
-    private fun toggle(title: String, value: Boolean, set: (Boolean) -> Unit) = Switch(this).apply {
-        text = title
-        typeface = font
-        textSize = 17f
-        setTextColor(main)
-        isChecked = value
-        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        trackTintList = ColorStateList(states, intArrayOf(0xFF34C759.toInt(), gray))
-        thumbTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-        setPadding(dp(16), dp(12), dp(12), dp(12))
-        setOnCheckedChangeListener { _, on -> set(on) }
+    private fun toggle(title: String, value: Boolean, set: (Boolean) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        setPadding(dp(16), dp(2), 0, dp(2))
+        val control = GlassSwitch(context, value, dark, set).apply { contentDescription = title }
+        addView(label(title, 17f, main), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(control)
+        setOnClickListener { control.toggle() }
     }
 
     /** Название и сегментированный переключатель. */
