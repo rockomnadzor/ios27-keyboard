@@ -77,6 +77,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private var backdropHeight = 0
     private var blobs: List<RadialGradient>? = null
     private var blobHeight = 0
+    private val rich = Rich()
+    private var aura: List<RadialGradient>? = null
+    private var auraHeight = 0
     private val clip = Path()
     private val extra get() = if (settings.numberRow) 44f else 0f
     private val clipboardPanel = ClipboardPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this, 0) })
@@ -163,6 +166,8 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         colors = settings.current
         backdrop = null
         blobs = null
+        aura = null
+        rich.clear()
         typeface = settings.typeface()
         photo = if (settings.photo.exists()) BitmapFactory.decodeFile(settings.photo.path) else null
         heightScale = floatArrayOf(0.9f, 1f, 1.12f)[settings.height.coerceIn(0, 2)]
@@ -345,6 +350,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height + r, r, r, paint)
         paint.shader = null
         drawBackdrop(canvas, r)
+        if (settings.rich) drawAura(canvas, r)
 
         if (page != Page.EMOJI && page != Page.CLIPBOARD && settings.suggestions) {
             paint.color = colors.divider
@@ -415,6 +421,42 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             paint.shader = null
         }
         canvas.restoreToCount(save)
+    }
+
+    /** Цветное свечение из углов и светящаяся кромка сверху. */
+    private fun drawAura(canvas: Canvas, r: Float) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val (first, second) = colors.aura
+        if (aura == null || auraHeight != height) {
+            auraHeight = height
+            val strength = when {
+                photo != null || colors.gloss -> 0x1E
+                colors.dark -> 0x52
+                else -> 0x38
+            }
+            fun light(x: Float, y: Float, radius: Float, color: Int) = RadialGradient(
+                x, y, radius, (color and 0x00FFFFFF) or (strength shl 24), color and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            aura = listOf(light(0f, h, w * 0.75f, first), light(w, h * 0.1f, w * 0.7f, second),
+                light(w * 0.5f, h * 1.15f, w * 0.55f, second))
+        }
+        val save = canvas.save()
+        clip.reset()
+        clip.addRoundRect(0f, 0f, w, h + r, r, r, Path.Direction.CW)
+        canvas.clipPath(clip)
+        paint.style = Paint.Style.FILL
+        paint.color = -1
+        aura?.forEach {
+            paint.shader = it
+            canvas.drawRect(0f, 0f, w, h, paint)
+        }
+        canvas.restoreToCount(save)
+        stroke(-1, 1.4f)
+        paint.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(first and 0x00FFFFFF, first, -1, second,
+            second and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(unit * 0.7f, unit * 0.7f, w - unit * 0.7f, h + r, r, r, paint)
+        paint.shader = null
+        paint.style = Paint.Style.FILL
     }
 
     /** След за пальцем: чем дальше от конца, тем тоньше и прозрачнее. */
@@ -545,6 +587,12 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 text(canvas, key.label, cx, cy, 18f)
             }
         }
+        // подсветка поверх клавиши: ореол и свет снизу
+        if (settings.keyGlow && glow > 0f && key.type != Type.SUGGESTION && key.type != Type.TAB &&
+            key.type != Type.CLIPBOARD && key.type != Type.TOGGLE && trackpad == -1
+        ) {
+            rich.glow(canvas, key.box, colors.radius * unit, colors.aura.first, glow, unit)
+        }
         canvas.restoreToCount(save)
     }
 
@@ -553,6 +601,15 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private fun background(canvas: Canvas, box: RectF, color: Int, shadow: Boolean = true) {
         paint.style = Paint.Style.FILL
         val r = colors.radius * unit
+        if (shadow && settings.rich) {
+            rich.key(canvas, box, r, color, colors, unit)
+            if (colors.border != 0 && !colors.gloss) {
+                stroke(colors.border, 1f)
+                canvas.drawRoundRect(box, r, r, paint)
+                paint.style = Paint.Style.FILL
+            }
+            return
+        }
         if (shadow && colors.shadow != 0) {
             paint.color = colors.shadow
             canvas.drawRoundRect(box.left, box.top + unit, box.right, box.bottom + 1.4f * unit, r, r, paint)
@@ -588,20 +645,57 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             val w = paint.measureText(s)
             if (w > maxWidth) paint.textSize *= maxWidth / w
         }
+        if (settings.rich && colors.dark && Color.red(color) > 200) {
+            paint.setShadowLayer(2f * unit, 0f, unit, 0x66000000)
+        }
         canvas.drawText(s, x, y - (paint.ascent() + paint.descent()) / 2, paint)
+        paint.clearShadowLayer()
     }
 
     private fun popup(canvas: Canvas, key: Key) {
         val grow = progress(popupTime, 110)
-        val box = RectF(key.box).apply {
-            inset(-7f * unit * grow, 0f)
-            offset(0f, -48f * unit * grow)
+        val r = colors.radius * unit
+        val head = RectF(key.box).apply {
+            inset(-11f * unit * grow, 0f)
+            offset(0f, -(key.box.height() + 9f * unit) * grow)
+            bottom += 3f * unit
             if (left < 2f) offset(2f - left, 0f)
             if (right > width - 2f) offset(width - 2f - right, 0f)
             if (top < 0f) offset(0f, -top)
         }
-        background(canvas, box, colors.popup or 0xFF000000.toInt())
-        text(canvas, shown(key.label), box.centerX(), box.centerY(), 22f + 10f * grow)
+        // головка и ножка сливаются в одну форму
+        val shape = Path().apply { addRoundRect(head, r * 1.4f, r * 1.4f, Path.Direction.CW) }
+        val neck = Path().apply {
+            val bend = (key.box.top - head.bottom) * 0.6f
+            moveTo(head.left, head.bottom - r * 1.4f)
+            cubicTo(head.left, head.bottom + bend, key.box.left, key.box.top - bend, key.box.left, key.box.top + r)
+            lineTo(key.box.right, key.box.top + r)
+            cubicTo(key.box.right, key.box.top - bend, head.right, head.bottom + bend, head.right, head.bottom - r * 1.4f)
+            close()
+        }
+        shape.op(neck, Path.Op.UNION)
+        shape.op(Path().apply { addRoundRect(key.box, r, r, Path.Direction.CW) }, Path.Op.UNION)
+
+        val color = colors.popup or 0xFF000000.toInt()
+        paint.style = Paint.Style.FILL
+        paint.color = 0x22000000
+        for (i in 1..3) {
+            val save = canvas.save()
+            canvas.translate(0f, i * 1.3f * unit)
+            canvas.drawPath(shape, paint)
+            canvas.restoreToCount(save)
+        }
+        paint.color = -1
+        paint.shader = LinearGradient(0f, head.top, 0f, key.box.bottom,
+            Rich.shade(color, 0.14f), Rich.shade(color, -0.08f), Shader.TileMode.CLAMP)
+        canvas.drawPath(shape, paint)
+        stroke(-1, 1f)
+        paint.shader = LinearGradient(0f, head.top, 0f, key.box.bottom,
+            0x99FFFFFF.toInt(), 0x14FFFFFF, Shader.TileMode.CLAMP)
+        canvas.drawPath(shape, paint)
+        paint.shader = null
+        paint.style = Paint.Style.FILL
+        text(canvas, shown(key.label), head.centerX(), head.centerY(), 22f + 11f * grow)
     }
 
     private fun hint(key: Key): String? {

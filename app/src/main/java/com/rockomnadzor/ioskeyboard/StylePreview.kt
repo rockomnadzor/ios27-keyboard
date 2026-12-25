@@ -53,8 +53,14 @@ class StylePreview(context: Context, private val style: Style, private val font:
         box.set(x, y, x + w, y + h)
         val r = style.radius * d * 0.55f
         paint.style = Paint.Style.FILL
-        paint.color = color
+        paint.color = 0x40000000
+        canvas.drawRoundRect(box.left, box.top + d, box.right, box.bottom + 1.5f * d, r, r, paint)
+        paint.color = -1
+        paint.shader = LinearGradient(0f, box.top, 0f, box.bottom,
+            Rich.shade(color, if (style.dark) 0.13f else 0f), Rich.shade(color, if (style.dark) -0.16f else -0.07f),
+            Shader.TileMode.CLAMP)
         canvas.drawRoundRect(box, r, r, paint)
+        paint.shader = null
         if (style.border != 0) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = d

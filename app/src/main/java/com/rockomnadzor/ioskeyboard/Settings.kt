@@ -26,6 +26,8 @@ class Settings(private val context: Context) {
     var learn by bool("learn", true)
     var smart by bool("smart", true)
     var trackpad by bool("trackpad", true)
+    var rich by bool("rich", true)
+    var keyGlow by bool("keyglow", true)
     /** 0 обычная, 1 под левую руку, 2 под правую */
     var oneHand by int("onehand", 0)
     /** затемнение фото: 0 слабое, 1 среднее, 2 сильное */

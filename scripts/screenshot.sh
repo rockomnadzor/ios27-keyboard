@@ -148,6 +148,20 @@ adb exec-out screencap -p > shots/h-photo.png
 adb shell "run-as com.rockomnadzor.ioskeyboard rm files/background.jpg"
 prefs ''
 
+# 2.1: объёмный дизайн на простых стилях и нажатая клавиша
+prefs '<int name="style" value="3" />'
+adb exec-out screencap -p > shots/i-amoled.png
+hold 233 130; sleep 0.2
+adb exec-out screencap -p > shots/j-press.png
+adb shell input motionevent UP $HX $HY; sleep 1
+prefs '<int name="style" value="1" />'
+adb exec-out screencap -p > shots/k-light.png
+prefs ''
+adb exec-out screencap -p > shots/l-dark.png
+hold 99 74; sleep 0.1
+adb exec-out screencap -p > shots/m-dark-press.png
+adb shell input motionevent UP $HX $HY; sleep 1
+
 # выбор стиля в настройках
 adb shell input keyevent 4; sleep 2
 adb shell input swipe 540 1900 540 900 600; sleep 2
