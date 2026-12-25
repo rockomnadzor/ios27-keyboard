@@ -18,6 +18,8 @@ class Style(
     val radius: Float = 9f,
     val border: Int = 0,
     val dark: Boolean = true,
+    /** стеклянные клавиши с бликом и цветными пятнами на фоне */
+    val gloss: Boolean = false,
 ) {
     companion object {
         private fun c(v: Long) = v.toInt()
@@ -35,7 +37,7 @@ class Style(
             IOS_LIGHT,
             Style("Жидкое стекло", c(0xFF2B3550), c(0xFF4A2F52), c(0x2EFFFFFF), c(0x17FFFFFF),
                 c(0x66FFFFFF), c(0xF0606885), c(0xE6FFFFFF), c(0xFF1D2233), c(0xFFFFFFFF), c(0xB3FFFFFF),
-                c(0x33FFFFFF), 0, radius = 12f, border = c(0x40FFFFFF)),
+                c(0x33FFFFFF), 0, radius = 12f, border = c(0x40FFFFFF), gloss = true),
             Style("AMOLED", c(0xFF000000), c(0xFF000000), c(0xFF17181B), c(0xFF0D0E10), c(0xFF3A3C42),
                 c(0xFF2A2C31), c(0xFFFFFFFF), c(0xFF000000), c(0xFFFFFFFF), c(0xFF6E7077), c(0xFF26272B), 0),
             Style("Океан", c(0xFF0E2A47), c(0xFF0B4F6C), c(0xFF1D5C85), c(0xFF16476A), c(0xFF3C8DBC),
@@ -59,7 +61,18 @@ class Style(
             Style("Ретро iOS 6", c(0xFF9AA2AE), c(0xFF5F6773), c(0xFFF4F5F7), c(0xFF6E7786), c(0xFFC4CAD3),
                 c(0xFFFFFFFF), c(0xFF2F7BE8), c(0xFFFFFFFF), c(0xFF111111), c(0xFF5C626C), c(0xFF7D8591),
                 c(0xAA22252B), radius = 6f, dark = false),
+            Style("Стекло: аврора", c(0xFF1420B8), c(0xFF8A14C8), c(0x30FFFFFF), c(0x1CFFFFFF),
+                c(0x70FFFFFF), c(0xF07848C8), c(0xF2FFFFFF), c(0xFF2A1260), c(0xFFFFFFFF), c(0xCCFFFFFF),
+                c(0x40FFFFFF), 0, radius = 13f, border = c(0x55FFFFFF), gloss = true),
+            Style("Стекло: лагуна", c(0xFF0038A8), c(0xFF00A8B8), c(0x30FFFFFF), c(0x1CFFFFFF),
+                c(0x70FFFFFF), c(0xF02090C0), c(0xF2FFFFFF), c(0xFF053050), c(0xFFFFFFFF), c(0xCCFFFFFF),
+                c(0x40FFFFFF), 0, radius = 13f, border = c(0x55FFFFFF), gloss = true),
         )
+
+        /** Клавиши поверх своего фото. */
+        val PHOTO = Style("Фото", c(0xFF101014), c(0xFF101014), c(0x40FFFFFF), c(0x30000000), c(0x90FFFFFF),
+            c(0xF0505058), c(0xF2FFFFFF), c(0xFF101014), c(0xFFFFFFFF), c(0xCCFFFFFF), c(0x40FFFFFF), 0,
+            radius = 11f, border = c(0x40FFFFFF), gloss = true)
 
         val LIGHT_INDEX = 1
         val DARK_INDEX = 0

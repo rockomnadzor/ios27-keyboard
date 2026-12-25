@@ -2,6 +2,10 @@ package com.rockomnadzor.ioskeyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.HapticFeedbackConstants
+import android.graphics.RadialGradient
+import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.view.WindowManager
 import android.util.Log
 import android.os.SystemClock
@@ -27,6 +31,8 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     interface Listener {
         fun onText(text: String)
         fun onSpace()
+        fun onDeleteWord()
+        fun onCursor(dx: Int, dy: Int)
         fun onDelete()
         fun onEnter()
         fun onSuggestion(index: Int)
@@ -35,10 +41,10 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         fun onMic()
         fun onSettings()
         fun onSwipe(path: List<SwipeDecoder.Point>, keys: Map<Char, SwipeDecoder.Point>, keyWidth: Float, shift: Boolean, caps: Boolean)
-        fun onFeedback(source: View)
+        fun onFeedback(source: View, sound: Int)
     }
 
-    private enum class Type { CHAR, SHIFT, DELETE, MODE, SYMBOLS, SPACE, ENTER, EMOJI, MIC, CLIPBOARD, SUGGESTION, TOGGLE, ABC, TAB }
+    private enum class Type { CHAR, SHIFT, DELETE, MODE, SYMBOLS, SPACE, ENTER, EMOJI, MIC, CLIPBOARD, SUGGESTION, TOGGLE, ABC, TAB, HAND_SIDE, HAND_FULL }
     private class Key(val type: Type, val label: String, val box: RectF, val index: Int = 0)
     private enum class Page { LETTERS, NUMBERS, SYMBOLS, EMOJI, CLIPBOARD }
 
@@ -69,8 +75,12 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private var lastShiftTap = 0L
     private var backdrop: LinearGradient? = null
     private var backdropHeight = 0
-    private val clipboardPanel = ClipboardPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this) })
-    private val emojiPanel = EmojiPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this) })
+    private var blobs: List<RadialGradient>? = null
+    private var blobHeight = 0
+    private val clip = Path()
+    private val extra get() = if (settings.numberRow) 44f else 0f
+    private val clipboardPanel = ClipboardPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this, 0) })
+    private val emojiPanel = EmojiPanel(this, settings, { listener.onText(it) }, { listener.onFeedback(this, 0) })
 
     private var keys: List<Key> = emptyList()
     private var unit = 1f
@@ -85,14 +95,37 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     private var swiping = false
     private val trail = ArrayList<SwipeDecoder.Point>()
     private var trailEnd = 0L
-    private var alternate: String? = null
+    /** Варианты буквы после долгого нажатия и выбранный из них. */
+    private var variants: List<String>? = null
+    private var choice = 0
+    private val variantBox = RectF()
+
+    /** Пробел зажат: палец двигает курсор. */
+    private var trackpad = -1
+    private var trackX = 0f
+    private var trackY = 0f
+
+    /** Палец нажал «123» и может сразу вести к символу. */
+    private var modePointer = -1
+    private var modeReturn = Page.LETTERS
+    private var repeats = 0
+    private var photo: Bitmap? = null
+
+    var enterLabel = ""
+        set(value) { field = value; invalidate() }
     private var swiped = false
     private val handler = Handler(Looper.getMainLooper())
 
     private val repeatDelete = object : Runnable {
         override fun run() {
-            listener.onDelete()
-            handler.postDelayed(this, 50)
+            // сначала по буквам, а если держать долго — целыми словами
+            if (++repeats > 22) {
+                listener.onDeleteWord()
+                handler.postDelayed(this, 220)
+            } else {
+                listener.onDelete()
+                handler.postDelayed(this, 55)
+            }
         }
     }
     private var longPress: Runnable? = null
@@ -129,7 +162,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     fun applySettings() {
         colors = settings.current
         backdrop = null
+        blobs = null
         typeface = settings.typeface()
+        photo = if (settings.photo.exists()) BitmapFactory.decodeFile(settings.photo.path) else null
         heightScale = floatArrayOf(0.9f, 1f, 1.12f)[settings.height.coerceIn(0, 2)]
         offsetY = if (settings.suggestions) 0f else -40f
         russian = when (settings.languages) { 1 -> false; 2 -> true; else -> settings.russian }
@@ -152,12 +187,12 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         unit = unitFor(w)
-        setMeasuredDimension(w, ((HEIGHT + offsetY) * unit * heightScale).toInt() + bottomInset)
+        setMeasuredDimension(w, ((HEIGHT + extra + offsetY) * unit * heightScale).toInt() + bottomInset)
     }
 
     // в альбомной ориентации клавиатура не выше 60% экрана
     private fun unitFor(width: Int) =
-        minOf(width / WIDTH, resources.displayMetrics.heightPixels * 0.55f / (HEIGHT * 1.12f))
+        minOf(width / WIDTH, resources.displayMetrics.heightPixels * 0.55f / ((HEIGHT + extra) * 1.12f))
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         unit = unitFor(w)
@@ -174,10 +209,16 @@ class KeyboardView(context: Context, private val listener: Listener, private val
     }
 
     private fun box(x: Float, y: Float, w: Float, h: Float): RectF {
-        val left = (width - WIDTH * unit) / 2
+        // в режиме одной руки клавиатура уже и прижата к краю
+        val sx = if (settings.oneHand == 0) unit else unit * ONE_HAND
+        val left = when (settings.oneHand) {
+            1 -> 0f
+            2 -> width - WIDTH * sx
+            else -> (width - WIDTH * unit) / 2
+        }
         val sy = unit * heightScale
         val dy = y + offsetY
-        return RectF(left + x * unit, dy * sy, left + (x + w) * unit, (dy + h) * sy)
+        return RectF(left + x * sx, dy * sy, left + (x + w) * sx, (dy + h) * sy)
     }
 
     private fun rebuild() {
@@ -200,21 +241,35 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             list.add(Key(Type.MIC, "", box(288f, ROW4, 42f, KEY_H)))
             list.add(Key(Type.ENTER, "", box(336f, ROW4, 48f, KEY_H)))
         }
+        if (settings.oneHand != 0) {
+            // свободная полоса: перекинуть на другую сторону или вернуть на всю ширину
+            val free = width - WIDTH * unit * ONE_HAND
+            val x = if (settings.oneHand == 1) width - free else 0f
+            val middle = height / 2f
+            list.add(Key(Type.HAND_SIDE, "", RectF(x + 3 * unit, middle - 70 * unit, x + free - 3 * unit, middle - 10 * unit)))
+            list.add(Key(Type.HAND_FULL, "", RectF(x + 3 * unit, middle + 10 * unit, x + free - 3 * unit, middle + 70 * unit)))
+        }
         keys = list
         invalidate()
     }
 
-    private fun row(list: MutableList<Key>, chars: List<String>, y: Float, x: Float, w: Float, gap: Float) {
-        chars.forEachIndexed { i, c -> list.add(Key(Type.CHAR, c, box(x + i * (w + gap), y, w, KEY_H))) }
+    private fun row(list: MutableList<Key>, chars: List<String>, y: Float, x: Float, w: Float, gap: Float, h: Float) {
+        chars.forEachIndexed { i, c -> list.add(Key(Type.CHAR, c, box(x + i * (w + gap), y, w, h))) }
     }
+
+    private val ROW3 get() = ROW1 + extra + 2 * PITCH
+    private val ROW4 get() = ROW1 + extra + 3 * PITCH
 
     private fun buildLetters(list: MutableList<Key>) {
         val rows = if (russian) RU else EN
+        if (settings.numberRow) {
+            row(list, "1234567890".map { it.toString() }, ROW1, 6f, 32.4f, 6f, 38f)
+        }
         val gap = if (russian) 5f else 6f
         val keyW = (378f - gap * (rows[0].length - 1)) / rows[0].length
         rows.forEachIndexed { r, s ->
             val rowW = s.length * keyW + (s.length - 1) * gap
-            row(list, s.map { it.toString() }, ROW1 + r * PITCH, (WIDTH - rowW) / 2, keyW, gap)
+            row(list, s.map { it.toString() }, ROW1 + extra + r * PITCH, (WIDTH - rowW) / 2, keyW, gap, KEY_H)
         }
         val side = if (russian) 32f else 45f
         list.add(Key(Type.SHIFT, "", box(6f, ROW3, side, KEY_H)))
@@ -225,9 +280,12 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         val numbers = page == Page.NUMBERS
         val first = if (numbers) "1234567890" else "[]{}#%^*+="
         val second = if (numbers) "-/:;()${if (russian) "₽" else "$"}&@\"" else "_\\|~<>€£¥•"
-        row(list, first.map { it.toString() }, ROW1, 6f, 32.4f, 6f)
-        row(list, second.map { it.toString() }, ROW1 + PITCH, 6f, 32.4f, 6f)
-        row(list, ".,?!'".map { it.toString() }, ROW3, 61f, 48.8f, 6f)
+        // с цифровым рядом клавиатура выше: здесь распределяем высоту на три ряда
+        val pitch = PITCH + extra / 3
+        val h = KEY_H + extra / 3
+        row(list, first.map { it.toString() }, ROW1, 6f, 32.4f, 6f, h)
+        row(list, second.map { it.toString() }, ROW1 + pitch, 6f, 32.4f, 6f, h)
+        row(list, ".,?!'".map { it.toString() }, ROW3, 61f, 48.8f, 6f, KEY_H)
         list.add(Key(Type.SYMBOLS, if (numbers) "#+=" else "123", box(6f, ROW3, 45f, KEY_H)))
         list.add(Key(Type.DELETE, "", box(339f, ROW3, 45f, KEY_H)))
     }
@@ -286,6 +344,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         paint.shader = backdrop
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height + r, r, r, paint)
         paint.shader = null
+        drawBackdrop(canvas, r)
 
         if (page != Page.EMOJI && page != Page.CLIPBOARD && settings.suggestions) {
             paint.color = colors.divider
@@ -311,11 +370,51 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         }
         if (page == Page.EMOJI && emojiPanel.draw(canvas, colors)) animating = true
         if (page == Page.CLIPBOARD && clipboardPanel.draw(canvas, colors)) animating = true
-        if (settings.popup && !swiping) {
+        if (variants != null) drawVariants(canvas)
+        else if (settings.popup && !swiping && trackpad == -1) {
             pressed.values.lastOrNull { it.type == Type.CHAR }?.let { popup(canvas, it) }
         }
         drawTrail(canvas)
         if (animating) postInvalidateOnAnimation()
+    }
+
+    /** Своё фото или цветные пятна под стеклянными клавишами. */
+    private fun drawBackdrop(canvas: Canvas, r: Float) {
+        val image = photo
+        if (image == null && !colors.gloss) return
+        val save = canvas.save()
+        clip.reset()
+        clip.addRoundRect(0f, 0f, width.toFloat(), height + r, r, r, Path.Direction.CW)
+        canvas.clipPath(clip)
+        if (image != null) {
+            val scale = maxOf(width.toFloat() / image.width, height.toFloat() / image.height)
+            val w = image.width * scale
+            val h = image.height * scale
+            paint.color = -1
+            paint.isFilterBitmap = true
+            canvas.drawBitmap(image, null, RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2), paint)
+            canvas.drawColor(intArrayOf(0x26000000, 0x59000000, 0x99000000.toInt())[settings.photoDim.coerceIn(0, 2)])
+        } else {
+            if (blobs == null || blobHeight != height) {
+                blobHeight = height
+                val w = width.toFloat()
+                val h = height.toFloat()
+                fun blob(x: Float, y: Float, radius: Float, color: Int) = RadialGradient(
+                    x, y, radius, color, color and 0x00FFFFFF, Shader.TileMode.CLAMP)
+                blobs = listOf(
+                    blob(w * 0.9f, h * 0.15f, w * 0.55f, 0xCCFF2D95.toInt()),
+                    blob(w * 0.08f, h * 0.85f, w * 0.6f, 0xAA00D8FF.toInt()),
+                    blob(w * 0.55f, h * 0.55f, w * 0.4f, 0x66FFB020),
+                )
+            }
+            paint.color = -1
+            blobs?.forEach {
+                paint.shader = it
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            }
+            paint.shader = null
+        }
+        canvas.restoreToCount(save)
     }
 
     /** След за пальцем: чем дальше от конца, тем тоньше и прозрачнее. */
@@ -362,7 +461,12 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                     settings.uppercaseKeys || shift || caps -> key.label.uppercase()
                     else -> key.label
                 }
-                text(canvas, label, cx, cy, if (russian && page == Page.LETTERS) 20f else 22f)
+                if (trackpad == -1) {
+                    text(canvas, label, cx, cy, if (russian && page == Page.LETTERS) 20f else 22f)
+                    hint(key)?.let {
+                        text(canvas, it, key.box.right - 7f * unit, key.box.top + 9f * unit, 9f, colors.hint)
+                    }
+                }
             }
             Type.SHIFT -> {
                 val on = shift || caps
@@ -391,8 +495,14 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 }
             }
             Type.ENTER -> {
-                background(canvas, key.box, special)
-                enterIcon(canvas, cx, cy)
+                // как в iOS: когда у поля есть действие, кнопка синяя и с подписью
+                if (enterLabel.isEmpty()) {
+                    background(canvas, key.box, special)
+                    enterIcon(canvas, cx, cy)
+                } else {
+                    background(canvas, key.box, mix(BLUE, colors.pressed, glow))
+                    text(canvas, enterLabel, cx, cy, 15f, -1, key.box.width() - 6f * unit)
+                }
             }
             Type.EMOJI -> {
                 background(canvas, key.box, special)
@@ -416,6 +526,18 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                     mix(colors.key and 0x00FFFFFF, colors.key, glow), false)
                 clipboardIcon(canvas, cx, cy)
             }
+            Type.HAND_SIDE, Type.HAND_FULL -> {
+                background(canvas, key.box, special)
+                val dir = if ((settings.oneHand == 1) == (key.type == Type.HAND_SIDE)) 1f else -1f
+                stroke(colors.text, 2f)
+                if (key.type == Type.HAND_SIDE) {
+                    canvas.drawPath(path(cx, cy, -4f * dir, -8f, 4f * dir, 0f, -4f * dir, 8f), paint)
+                } else {
+                    canvas.drawPath(path(cx, cy, -3f, -8f, -10f, -8f, -10f, -1f), paint)
+                    canvas.drawPath(path(cx, cy, 3f, 8f, 10f, 8f, 10f, 1f), paint)
+                    canvas.drawPath(path(cx, cy, -10f, -8f, 10f, 8f), paint)
+                }
+            }
             Type.TAB -> {
                 if (key.index == emojiPanel.current) {
                     background(canvas, RectF(key.box).apply { inset(0f, 6f * unit) }, colors.key, false)
@@ -437,7 +559,19 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         }
         paint.color = color
         canvas.drawRoundRect(box, r, r, paint)
-        if (shadow && colors.border != 0) {
+        if (shadow && colors.gloss) {
+            // блик сверху и переливающаяся кромка
+            paint.color = -1
+            paint.shader = LinearGradient(0f, box.top, 0f, box.bottom, intArrayOf(0x4DFFFFFF, 0x05FFFFFF, 0x1FFFFFFF),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(box, r, r, paint)
+            stroke(-1, 1.1f)
+            paint.shader = LinearGradient(box.left, box.top, box.right, box.bottom,
+                intArrayOf(0xD9FFFFFF.toInt(), 0x1AFFFFFF, 0x80FFFFFF.toInt()), null, Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(box, r, r, paint)
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+        } else if (shadow && colors.border != 0) {
             stroke(colors.border, 1f)
             canvas.drawRoundRect(box, r, r, paint)
             paint.style = Paint.Style.FILL
@@ -467,7 +601,47 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             if (top < 0f) offset(0f, -top)
         }
         background(canvas, box, colors.popup or 0xFF000000.toInt())
-        text(canvas, alternate ?: shown(key.label), box.centerX(), box.centerY(), 22f + 10f * grow)
+        text(canvas, shown(key.label), box.centerX(), box.centerY(), 22f + 10f * grow)
+    }
+
+    private fun hint(key: Key): String? {
+        if (!settings.hints || settings.numberRow || page != Page.LETTERS) return null
+        val top = (if (russian) RU else EN)[0]
+        val i = top.indexOf(key.label)
+        return if (i in 0..9) "1234567890"[i].toString() else null
+    }
+
+    private fun variantsFor(key: Key): List<String> {
+        val own = VARIANTS[key.label].orEmpty()
+        val digit = hint(key) ?: return own
+        // у букв с вариантами (ё, à) первым остаётся вариант, у остальных — цифра
+        return if (own.isEmpty()) listOf(digit) else own + digit
+    }
+
+    private fun showVariants(key: Key) {
+        val list = variantsFor(key).map { if (shift || caps) it.uppercase() else it }
+        if (list.isEmpty()) return
+        val w = 38f * unit * list.size
+        val left = (key.box.centerX() - 19f * unit).coerceIn(2f, maxOf(2f, width - w - 2f))
+        val bottom = maxOf(key.box.top - 4f * unit, 48f * unit)
+        variantBox.set(left, bottom - 48f * unit, left + w, bottom)
+        variants = list
+        choice = 0
+        popupTime = SystemClock.uptimeMillis()
+        listener.onFeedback(this, 0)
+        invalidate()
+    }
+
+    private fun drawVariants(canvas: Canvas) {
+        val list = variants ?: return
+        background(canvas, variantBox, colors.popup or 0xFF000000.toInt())
+        val w = variantBox.width() / list.size
+        paint.style = Paint.Style.FILL
+        paint.color = BLUE
+        val x = variantBox.left + choice * w
+        canvas.drawRoundRect(x + 2 * unit, variantBox.top + 3 * unit, x + w - 2 * unit, variantBox.bottom - 3 * unit,
+            8f * unit, 8f * unit, paint)
+        list.forEachIndexed { i, s -> text(canvas, s, variantBox.left + w * (i + 0.5f), variantBox.centerY(), 22f) }
     }
 
     private fun stroke(color: Int, w: Float = 1.6f) {
@@ -572,7 +746,21 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             MotionEvent.ACTION_MOVE -> for (p in 0 until event.pointerCount) {
                 val pid = event.getPointerId(p)
                 val key = pressed[pid] ?: continue
-                if (key.type == Type.SPACE) {
+                if (pid == trackpad) {
+                    moveCursor(event.getX(p), event.getY(p))
+                } else if (variants != null && key.type == Type.CHAR) {
+                    val list = variants!!
+                    val at = ((event.getX(p) - variantBox.left) / (variantBox.width() / list.size)).toInt()
+                    choice = at.coerceIn(0, list.size - 1)
+                    invalidate()
+                } else if (pid == modePointer) {
+                    val next = keyAt(event.getX(p), event.getY(p))
+                    if (next != null && next != key && (next.type == Type.CHAR || next.type == Type.MODE)) {
+                        pressed[pid] = next
+                        invalidate()
+                    }
+                } else if (key.type == Type.SPACE) {
+                    if (abs(event.getX(p) - downX) > 14f * unit) cancelLongPress()
                     if (!swiped && abs(event.getX(p) - downX) > 50f * unit) swiped = true
                 } else if (pid == trailPointer && swiping) {
                     for (h in 0 until event.historySize) {
@@ -580,7 +768,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                     }
                     trail.add(SwipeDecoder.Point(event.getX(p), event.getY(p)))
                     invalidate()
-                } else if (key.type == Type.CHAR && alternate == null) {
+                } else if (key.type == Type.CHAR) {
                     val next = keyAt(event.getX(p), event.getY(p))
                     if (pid == trailPointer) {
                         trail.add(SwipeDecoder.Point(event.getX(p), event.getY(p)))
@@ -606,11 +794,27 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         return true
     }
 
+    private fun moveCursor(x: Float, y: Float) {
+        val stepX = 9f * unit
+        val stepY = 24f * unit
+        val dx = ((x - trackX) / stepX).toInt()
+        val dy = ((y - trackY) / stepY).toInt()
+        if (dx == 0 && dy == 0) return
+        trackX += dx * stepX
+        trackY += dy * stepY
+        listener.onCursor(dx, dy)
+    }
+
     private fun press(id: Int, key: Key, x: Float, y: Float) {
         pressed[id] = key
-        alternate = null
+        variants = null
         popupTime = SystemClock.uptimeMillis()
-        listener.onFeedback(this)
+        listener.onFeedback(this, when (key.type) {
+            Type.DELETE -> 1
+            Type.SPACE -> 2
+            Type.ENTER -> 3
+            else -> 0
+        })
         if (key.type == Type.CHAR && page == Page.LETTERS && settings.swipe && key.label.single().isLetter()) {
             trailPointer = id
             swiping = false
@@ -621,6 +825,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         when (key.type) {
             Type.DELETE -> {
                 listener.onDelete()
+                repeats = 0
                 handler.postDelayed(repeatDelete, 400)
             }
             Type.SHIFT -> {
@@ -630,7 +835,29 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 else shift = !shift
                 lastShiftTap = now
             }
-            Type.SPACE -> { downX = x; swiped = false }
+            Type.SPACE -> {
+                downX = x
+                swiped = false
+                if (settings.trackpad) longPress = Runnable {
+                    if (swiped) return@Runnable
+                    trackpad = id
+                    trackX = x
+                    trackY = y
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    invalidate()
+                }.also { handler.postDelayed(it, 350) }
+            }
+            Type.MODE -> {
+                modeReturn = page
+                switchTo(if (page == Page.LETTERS) Page.NUMBERS else Page.LETTERS)
+                modePointer = id
+                pressed[id] = keys.first { it.type == Type.MODE }
+            }
+            Type.MIC -> longPress = Runnable {
+                pressed.remove(id)
+                // долгое нажатие на микрофон: режим одной руки
+                setOneHand(if (settings.oneHand == 0) 2 else 0)
+            }.also { handler.postDelayed(it, 450) }
             Type.EMOJI -> longPress = Runnable {
                 pressed.remove(id)
                 switchTo(Page.CLIPBOARD)
@@ -639,12 +866,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 pressed.remove(id)
                 listener.onSettings()
             }.also { handler.postDelayed(it, 450) }
-            Type.CHAR -> ALTERNATES[key.label]?.let { alt ->
-                longPress = Runnable {
-                    alternate = if (shift || caps) alt.uppercase() else alt
-                    invalidate()
-                }.also { handler.postDelayed(it, 350) }
-            }
+            Type.CHAR -> longPress = Runnable {
+                if (!swiping) showVariants(pressed[id] ?: return@Runnable)
+            }.also { handler.postDelayed(it, 350) }
             else -> {}
         }
         invalidate()
@@ -654,6 +878,21 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         val key = pressed.remove(id) ?: return
         cancelLongPress()
         released[id(key)] = SystemClock.uptimeMillis()
+        if (id == trackpad) {
+            trackpad = -1
+            invalidate()
+            return
+        }
+        if (id == modePointer) {
+            modePointer = -1
+            // довели до символа и отпустили: вводим и возвращаемся
+            if (key.type == Type.CHAR) {
+                listener.onText(shown(key.label))
+                switchTo(modeReturn)
+            }
+            invalidate()
+            return
+        }
         if (id == trailPointer) {
             trailPointer = -1
             if (swiping) {
@@ -664,8 +903,8 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         when (key.type) {
             Type.DELETE -> handler.removeCallbacks(repeatDelete)
             Type.CHAR -> {
-                val text = alternate ?: shown(key.label)
-                alternate = null
+                val text = variants?.getOrNull(choice) ?: shown(key.label)
+                variants = null
                 if (shift && !caps && page == Page.LETTERS) shift = false
                 listener.onText(text)
                 // апостроф возвращает на буквы, как в iOS
@@ -682,7 +921,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
                 if (page == Page.NUMBERS || page == Page.SYMBOLS) switchTo(Page.LETTERS)
             }
             Type.ENTER -> listener.onEnter()
-            Type.MODE -> switchTo(if (page == Page.LETTERS) Page.NUMBERS else Page.LETTERS)
+            Type.MODE -> {}
+            Type.HAND_SIDE -> setOneHand(if (settings.oneHand == 1) 2 else 1)
+            Type.HAND_FULL -> setOneHand(0)
             Type.SYMBOLS -> switchTo(if (page == Page.NUMBERS) Page.SYMBOLS else Page.NUMBERS)
             Type.EMOJI -> switchTo(if (page == Page.EMOJI) Page.LETTERS else Page.EMOJI)
             Type.ABC -> switchTo(Page.LETTERS)
@@ -696,10 +937,17 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         invalidate()
     }
 
+    private fun setOneHand(value: Int) {
+        settings.oneHand = value
+        transition(0f)
+        requestLayout()
+        rebuild()
+    }
+
     private fun finishSwipe() {
         swiping = false
         trailEnd = SystemClock.uptimeMillis()
-        val letters = keys.filter { it.type == Type.CHAR && it.label.single().isLetter() }
+        val letters = keys.filter { it.type == Type.CHAR && it.label.length == 1 && it.label[0].isLetter() }
         if (letters.isNotEmpty()) {
             listener.onSwipe(
                 trail.toList(),
@@ -738,7 +986,9 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         trailPointer = -1
         swiping = false
         trail.clear()
-        alternate = null
+        variants = null
+        trackpad = -1
+        modePointer = -1
         cancelLongPress()
         handler.removeCallbacks(repeatDelete)
         invalidate()
@@ -754,12 +1004,20 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         const val KEY_H = 45f
         const val PITCH = 56f
         const val ROW1 = 52f
-        const val ROW3 = ROW1 + 2 * PITCH
-        const val ROW4 = ROW1 + 3 * PITCH
-        const val HEIGHT = ROW4 + KEY_H + 9f
+        const val HEIGHT = ROW1 + 3 * PITCH + KEY_H + 9f
+        const val ONE_HAND = 0.83f
+        const val BLUE = 0xFF0A84FF.toInt()
 
         val EN = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         val RU = listOf("йцукенгшщзх", "фывапролджэ", "ячсмитьбю")
-        val ALTERNATES = mapOf("е" to "ё", "ь" to "ъ", "." to "…", "-" to "—", "0" to "°", "\"" to "«", "?" to "¿", "!" to "¡")
+        val VARIANTS: Map<String, List<String>> = mapOf(
+            "е" to "ё", "ь" to "ъ", "а" to "@", "a" to "àáâäæãå", "e" to "èéêëē", "i" to "îïíīì", "o" to "ôöòóœø",
+            "u" to "ûüùúū", "y" to "ÿ", "s" to "ßśš", "c" to "çćč", "n" to "ñń", "l" to "ł", "z" to "žźż",
+        ).mapValues { (_, v) -> v.map { it.toString() } } + mapOf(
+            "." to listOf("…", ".ru", ".com"), "-" to listOf("—", "–", "•"), "0" to listOf("°"),
+            "\"" to listOf("«", "»", "„", "“"), "?" to listOf("¿", "‽"), "!" to listOf("¡"),
+            "$" to listOf("€", "₽", "£", "¥"), "₽" to listOf("$", "€", "£", "¥"), "%" to listOf("‰"),
+            "&" to listOf("§"), "'" to listOf("’", "‘", "`"), "=" to listOf("≠", "≈"), "+" to listOf("±"),
+        )
     }
 }

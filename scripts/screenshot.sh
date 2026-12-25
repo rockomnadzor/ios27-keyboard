@@ -93,6 +93,46 @@ gesture 233,130 99,74 349,130 329,74
 gesture 61,74 329,74 137,74 349,130 118,130
 adb exec-out screencap -p > shots/4c.png
 
+# 2.0: калькулятор, варианты букв, курсор пробелом, символ через «123»
+clear_field() { adb shell input keycombination 113 29; sleep 1; adb shell input keyevent 67; sleep 1; }
+hold() { read HX HY < <(pos $1 $2); adb shell input motionevent DOWN $HX $HY; sleep 0.8; }
+clear_field
+adb shell input text "25*4="; sleep 2
+adb exec-out screencap -p > shots/a-calc.png
+tap 195 24
+adb exec-out screencap -p > shots/b-calc-done.png
+clear_field
+hold 87 74
+adb exec-out screencap -p > shots/c-variants.png
+adb shell input motionevent UP $HX $HY; sleep 1
+clear_field
+adb shell input text "Helo"; sleep 1
+hold 195 242
+for k in 1 2 3 4; do read MX MY < <(pos $((195 - k * 5)) 242); adb shell input motionevent MOVE $MX $MY; done
+adb exec-out screencap -p > shots/d-trackpad.png
+adb shell input motionevent UP $MX $MY; sleep 1
+tap 349 130
+read A B < <(pos 30 242); read C D < <(pos 24 74)
+adb shell input swipe $A $B $C $D 600; sleep 2
+adb exec-out screencap -p > shots/e-slide.png
+
+# ряд цифр, одна рука и новый стиль задаём через настройки
+prefs() {
+  adb shell am force-stop com.rockomnadzor.ioskeyboard
+  printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>$1</map>" > /tmp/kb.xml
+  adb push /tmp/kb.xml /data/local/tmp/kb.xml >/dev/null
+  adb shell "run-as com.rockomnadzor.ioskeyboard sh -c 'mkdir -p shared_prefs; cat /data/local/tmp/kb.xml > shared_prefs/kb.xml'"
+  adb shell ime enable $IME; adb shell ime set $IME
+  adb shell am start -W -n com.rockomnadzor.ioskeyboard/.SetupActivity; sleep 4
+  adb shell input tap $X $Y; sleep 5
+}
+prefs '<int name="style" value="11" /><boolean name="numberrow" value="true" />'
+adb exec-out screencap -p > shots/f-glass-numbers.png
+prefs '<int name="style" value="12" /><int name="onehand" value="2" />'
+adb exec-out screencap -p > shots/g-onehand.png
+adb logcat -d | grep -A30 "FATAL EXCEPTION" | head -50 || true
+prefs ''
+
 # выбор стиля в настройках
 adb shell input keyevent 4; sleep 2
 adb shell input swipe 540 1900 540 900 600; sleep 2

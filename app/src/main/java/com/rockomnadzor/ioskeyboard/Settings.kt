@@ -21,6 +21,24 @@ class Settings(private val context: Context) {
     var russian by bool("russian", false)
     var clipboard by bool("clipboard", true)
     var swipe by bool("swipe", true)
+    var numberRow by bool("numberrow", false)
+    var hints by bool("hints", true)
+    var learn by bool("learn", true)
+    var smart by bool("smart", true)
+    var trackpad by bool("trackpad", true)
+    /** 0 обычная, 1 под левую руку, 2 под правую */
+    var oneHand by int("onehand", 0)
+    /** затемнение фото: 0 слабое, 1 среднее, 2 сильное */
+    var photoDim by int("photodim", 1)
+
+    var replacements: String
+        get() = prefs.getString("replacements", "").orEmpty()
+        set(value) = prefs.edit().putString("replacements", value).apply()
+    var learned: String
+        get() = prefs.getString("learned", "").orEmpty()
+        set(value) = prefs.edit().putString("learned", value).apply()
+
+    val photo get() = File(context.filesDir, "background.jpg")
 
     /** номер в Style.ALL */
     var style by int("style", prefs.getInt("theme", 0).coerceIn(0, 1))
@@ -37,6 +55,7 @@ class Settings(private val context: Context) {
 
     val current: Style
         get() {
+            if (photo.exists()) return Style.PHOTO
             if (!followSystem) return Style.ALL.getOrElse(style) { Style.ALL[0] }
             val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES

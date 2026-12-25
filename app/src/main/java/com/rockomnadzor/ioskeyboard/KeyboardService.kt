@@ -31,6 +31,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     /** Слово, только что набранное свайпом, и другие варианты для него. */
     private var swiped: Pair<String, List<String>>? = null
 
+    private var private = false
+    private var user = UserWords()
+    private var replacements = emptyMap<String, String>()
+
     private val autocorrect get() = settings.autocorrect
 
     override fun onCreate() {
@@ -77,11 +81,45 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         undo = null
         swiped = null
         view?.applySettings()
+        user = UserWords(settings.learned)
+        replacements = Smart.replacements(settings.replacements)
+        // в режиме инкогнито ничего не запоминаем
+        private = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        view?.enterLabel = enterLabel(info)
         tintSystemButtons()
         captureClip()
         view?.reset(numbers = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         view?.autocorrectOn = autocorrect
         refresh()
+    }
+
+    private fun action(info: EditorInfo?): Int {
+        val options = info?.imeOptions ?: 0
+        if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return EditorInfo.IME_ACTION_NONE
+        return options and EditorInfo.IME_MASK_ACTION
+    }
+
+    private fun enterLabel(info: EditorInfo) = when (action(info)) {
+        EditorInfo.IME_ACTION_SEARCH -> "Найти"
+        EditorInfo.IME_ACTION_SEND -> "Отпр."
+        EditorInfo.IME_ACTION_GO -> "Перейти"
+        EditorInfo.IME_ACTION_DONE -> "Готово"
+        EditorInfo.IME_ACTION_NEXT -> "Далее"
+        else -> ""
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        if (settings.learn) settings.learned = user.serialize()
+    }
+
+    private val learning get() = settings.learn && !secure && !email && !private
+
+    private fun learn(word: String, weight: Int = 1) {
+        if (!learning || word.isEmpty()) return
+        val before = currentInputConnection?.getTextBeforeCursor(96, 0)?.toString().orEmpty().trimEnd()
+        val previous = if (before.endsWith(word)) Smart.previousWord(before, word) else ""
+        user.learn(previous, word, weight)
     }
 
     /** На светлых стилях системные кнопки под клавиатурой должны быть тёмными. */
@@ -118,29 +156,47 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val word = currentWord()
         val c = corrector
         val alternatives = swiped?.takeIf { it.first == word }?.second
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val sum = if (settings.smart && !secure) Smart.calculate(before) else null
+        var fix: String? = null
         v.suggestions = when {
-            alternatives != null -> alternatives
             secure || email -> emptyList()
-            word.isEmpty() -> if (v.russian) listOf("Я", "Привет", "Не") else listOf("I", "The", "I’m")
-            c == null -> listOf("“$word”")
+            sum != null -> listOf("= $sum")
+            alternatives != null -> alternatives
+            word.isEmpty() -> {
+                // предсказываем следующее слово по тому, что пользователь писал раньше
+                val next = if (learning && before.endsWith(" ")) user.next(Smart.previousWord(before, "")) else emptyList()
+                (next + if (v.russian) listOf("Я", "Привет", "Не") else listOf("I", "The", "I’m")).distinct().take(3)
+            }
             else -> {
-                val fix = if (autocorrect) c.correction(word) else null
-                val more = c.completions(word, 4).filter { it != word && it != fix }
-                (listOf("“$word”") + listOfNotNull(fix) + more).take(3)
+                fix = replacement(word) ?: if (autocorrect && !user.known(word)) c?.correction(word) else null
+                val own = if (settings.learn) user.completions(word).map { matchCase(word, it) } else emptyList()
+                val emoji = if (settings.smart) Smart.emojiFor(word) else null
+                val more = own + c?.completions(word, 4).orEmpty()
+                val list = (listOf("“$word”") + listOfNotNull(fix) + more.filter { it != word && it != fix }).distinct()
+                if (emoji != null) list.take(2) + emoji else list.take(3)
             }
         }
-        v.highlight = if (alternatives == null && autocorrect && word.isNotEmpty() && !secure && !email &&
-            v.suggestions.size > 1 && c?.correction(word) != null
-        ) 1 else -1
+        v.highlight = if (fix != null && v.suggestions.size > 1) 1 else -1
     }
+
+    private fun matchCase(typed: String, word: String) =
+        if (typed.first().isUpperCase()) word.replaceFirstChar { it.uppercase() } else word
+
+    private fun replacement(word: String) = replacements[word.lowercase()]?.let { matchCase(word, it) }
 
     private fun applyCorrection(separator: String) {
         undo = null
-        if (!autocorrect || secure || email) return
+        if (secure || email) return
         val ic = currentInputConnection ?: return
         val word = currentWord()
-        if (word.isEmpty() || word == skipCorrection) return
-        val fix = corrector?.correction(word) ?: return
+        if (word.isEmpty()) return
+        val fix = if (word == skipCorrection) null else replacement(word)
+            ?: if (autocorrect && !user.known(word)) corrector?.correction(word) else null
+        if (fix == null) {
+            learn(word)
+            return
+        }
         ic.deleteSurroundingText(word.length, 0)
         ic.commitText(fix, 1)
         undo = word to fix + separator
@@ -161,6 +217,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
         }
         val best = found.firstOrNull() ?: return
+        learn(currentWord())
         // пробел между словами ставится сам
         val before = ic.getTextBeforeCursor(1, 0)?.lastOrNull()
         val space = if (!secure && !email && before != null && (before.isLetterOrDigit() || before in ".,!?;:)»")) " " else ""
@@ -218,20 +275,54 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             ic.commitText(last.first, 1)
             ic.endBatchEdit()
             skipCorrection = last.first
+            // пользователь отменил замену: это его слово
+            if (learning) user.learn("", last.first, 2)
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
         refresh()
     }
 
+    override fun onDeleteWord() {
+        val ic = currentInputConnection ?: return
+        undo = null
+        swiped = null
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        if (before.isEmpty() || !ic.getSelectedText(0).isNullOrEmpty()) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        } else {
+            val trimmed = before.trimEnd()
+            val word = trimmed.takeLastWhile { !it.isWhitespace() }
+            ic.deleteSurroundingText(before.length - trimmed.length + word.length, 0)
+        }
+        refresh()
+    }
+
+    override fun onCursor(dx: Int, dy: Int) {
+        val ic = currentInputConnection ?: return
+        undo = null
+        swiped = null
+        // у края текста стрелки увели бы фокус из поля, поэтому проверяем
+        repeat(kotlin.math.abs(dx).coerceAtMost(20)) {
+            val rest = if (dx < 0) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
+            if (!rest.isNullOrEmpty()) {
+                sendDownUpKeyEvents(if (dx < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+            }
+        }
+        repeat(kotlin.math.abs(dy).coerceAtMost(5)) {
+            val rest = if (dy < 0) ic.getTextBeforeCursor(500, 0) else ic.getTextAfterCursor(500, 0)
+            if (rest?.contains('\n') == true) {
+                sendDownUpKeyEvents(if (dy < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+        }
+    }
+
     override fun onEnter() {
         val ic = currentInputConnection ?: return
         applyCorrection("\n")
         undo = null
-        val options = currentInputEditorInfo?.imeOptions ?: 0
-        val action = options and EditorInfo.IME_MASK_ACTION
-        if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0 &&
-            action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED
+        val action = action(currentInputEditorInfo)
+        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED
         ) ic.performEditorAction(action) else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         refresh()
     }
@@ -239,11 +330,25 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onSuggestion(index: Int) {
         val ic = currentInputConnection ?: return
         val shown = view?.suggestions?.getOrNull(index) ?: return
+        // ответ калькулятора дописываем после «=»
+        if (shown.startsWith("= ")) {
+            ic.commitText(shown.substring(2), 1)
+            refresh()
+            return
+        }
         val word = currentWord()
+        // эмодзи добавляем после слова, а не вместо него
+        if (word.isNotEmpty() && shown == Smart.emojiFor(word)) {
+            ic.commitText(" $shown ", 1)
+            refresh()
+            return
+        }
         val text = shown.removeSurrounding("“", "”")
         ic.beginBatchEdit()
         if (word.isNotEmpty()) ic.deleteSurroundingText(word.length, 0)
         ic.commitText("$text ", 1)
+        // нажали на «слово в кавычках» — значит, оно написано правильно
+        learn(text, if (shown.startsWith("“")) 2 else 1)
         ic.endBatchEdit()
         undo = null
         swiped = null
@@ -283,10 +388,13 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         startActivity(Intent(this, SetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    override fun onFeedback(source: View) {
+    override fun onFeedback(source: View, sound: Int) {
         if (settings.vibration) source.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         if (settings.sound) {
-            getSystemService(AudioManager::class.java).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.6f)
+            getSystemService(AudioManager::class.java).playSoundEffect(intArrayOf(
+                AudioManager.FX_KEYPRESS_STANDARD, AudioManager.FX_KEYPRESS_DELETE,
+                AudioManager.FX_KEYPRESS_SPACEBAR, AudioManager.FX_KEYPRESS_RETURN,
+            )[sound], 0.6f)
         }
     }
 }

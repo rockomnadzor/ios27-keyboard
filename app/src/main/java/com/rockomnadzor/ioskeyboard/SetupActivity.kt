@@ -73,13 +73,22 @@ class SetupActivity : Activity() {
 
         root.section("Стиль клавиатуры", styles())
 
+        root.section("Своё фото на фоне",
+            action("Выбрать фото") { pick("image/*", 2) },
+            choice("Затемнение", listOf("Слабое", "Среднее", "Сильное"), settings.photoDim) { settings.photoDim = it },
+            action("Убрать фото") { settings.photo.delete(); rebuild() },
+        )
+
         root.section("Оформление",
             toggle("Светлая/тёмная iOS как в системе", settings.followSystem) { settings.followSystem = it; rebuild() },
             choice("Высота клавиш", listOf("Низкие", "Обычные", "Высокие"), settings.height) { settings.height = it },
             toggle("Заглавные буквы на клавишах", settings.uppercaseKeys) { settings.uppercaseKeys = it },
             toggle("Анимации", settings.animations) { settings.animations = it },
             toggle("Увеличение буквы при нажатии", settings.popup) { settings.popup = it },
-            action("Выбрать свой шрифт (.ttf, .otf)") { pickFont() },
+            toggle("Ряд цифр сверху", settings.numberRow) { settings.numberRow = it },
+            toggle("Маленькие цифры на верхних буквах", settings.hints) { settings.hints = it },
+            choice("Одной рукой", listOf("Выкл", "Слева", "Справа"), settings.oneHand) { settings.oneHand = it },
+            action("Выбрать свой шрифт (.ttf, .otf)") { pick("*/*", 1) },
             action("Вернуть стандартный шрифт") { settings.customFont.delete(); rebuild() },
         )
 
@@ -90,6 +99,17 @@ class SetupActivity : Activity() {
             toggle("Автоисправление", settings.autocorrect) { settings.autocorrect = it },
             toggle("Заглавная в начале предложения", settings.autoCaps) { settings.autoCaps = it },
             toggle("Точка по двойному пробелу", settings.doubleSpace) { settings.doubleSpace = it },
+        )
+
+        root.section("Умные функции",
+            toggle("Курсор зажатым пробелом", settings.trackpad) { settings.trackpad = it },
+            toggle("Калькулятор и эмодзи в подсказках", settings.smart) { settings.smart = it },
+            toggle("Запоминать мои слова", settings.learn) { settings.learn = it },
+            action("Мои замены (спс → спасибо)") { editReplacements() },
+            action("Забыть выученные слова") {
+                settings.learned = ""
+                Toast.makeText(this, "Забыто", Toast.LENGTH_SHORT).show()
+            },
         )
 
         root.section("Буфер обмена",
@@ -106,7 +126,9 @@ class SetupActivity : Activity() {
         )
 
         root.addView(label(
-            "Свайп по пробелу меняет язык, двойной тап по Shift включает Caps Lock. " +
+            "Свайп по пробелу меняет язык, а если пробел зажать, палец двигает курсор. " +
+                "Нажми «123», доведи до символа и отпусти — вернёшься к буквам. Долгое удержание стирания удаляет слова. " +
+                "Долгое нажатие на микрофон включает режим одной руки. Двойной тап по Shift включает Caps Lock. " +
                 "Долгое нажатие на кнопку справа от подсказок открывает настройки. Буфер обмена — кнопка слева от подсказок " +
                 "или долгое нажатие на клавишу эмодзи. " +
                 "Настройки применяются при следующем открытии клавиатуры.", 13f, gray,
@@ -231,17 +253,53 @@ class SetupActivity : Activity() {
         }
     }
 
-    private fun pickFont() {
+    private fun editReplacements() {
+        val input = EditText(this).apply {
+            setText(settings.replacements)
+            hint = "спс=спасибо\nпж=пожалуйста"
+            minLines = 6
+            gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Замены: по одной на строку")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ -> settings.replacements = input.text.toString() }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun pick(mime: String, code: Int) {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-        }, 1)
+            type = mime
+        }, code)
     }
+
+    /** Уменьшаем фото, чтобы клавиатура открывалась быстро. */
+    private fun savePhoto(uri: android.net.Uri): Boolean = runCatching {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val image = contentResolver.openInputStream(uri)!!.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, options)
+        }!!
+        settings.photo.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+    }.getOrDefault(false)
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val uri = data?.data ?: return
-        if (requestCode != 1 || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
+        if (requestCode == 2) {
+            val saved = savePhoto(uri)
+            Toast.makeText(this, if (saved) "Фото установлено" else "Не получилось открыть фото", Toast.LENGTH_SHORT).show()
+            rebuild()
+            return
+        }
         val temp = java.io.File(cacheDir, "font")
         val ok = runCatching {
             contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
