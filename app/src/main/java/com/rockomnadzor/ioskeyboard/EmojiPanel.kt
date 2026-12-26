@@ -30,6 +30,7 @@ class EmojiPanel(
 
     private val area = RectF()
     private var unit = 1f
+    private var columns = COLUMNS
     private var cellW = 0f
     private var cellH = 0f
     private var sections = emptyList<Section>()
@@ -56,7 +57,8 @@ class EmojiPanel(
     fun layout(bounds: RectF, unit: Float) {
         this.unit = unit
         area.set(bounds)
-        cellW = area.width() / COLUMNS
+        columns = maxOf(COLUMNS, (area.width() / (47f * unit)).toInt())
+        cellW = area.width() / columns
         cellH = 42f * unit
         build()
         scroll = scroll.coerceIn(0f, maxScroll)
@@ -71,8 +73,8 @@ class EmojiPanel(
         sections = list.map { (title, items) ->
             val top = y
             if (items.isNotEmpty()) y += HEADER * unit
-            val cells = items.mapIndexed { i, e -> Cell(e, (i % COLUMNS) * cellW, y + (i / COLUMNS) * cellH) }
-            y += ((items.size + COLUMNS - 1) / COLUMNS) * cellH
+            val cells = items.mapIndexed { i, e -> Cell(e, (i % columns) * cellW, y + (i / columns) * cellH) }
+            y += ((items.size + columns - 1) / columns) * cellH
             Section(title, top, cells)
         }
         contentHeight = y

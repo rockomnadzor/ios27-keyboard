@@ -2,6 +2,7 @@ package com.rockomnadzor.ioskeyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
 import android.graphics.RadialGradient
 import android.graphics.BitmapFactory
@@ -85,6 +86,10 @@ class KeyboardView(context: Context, private val listener: Listener, private val
 
     private var keys: List<Key> = emptyList()
     private var unit = 1f
+    private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    private val oneHand get() = if (landscape) 0 else settings.oneHand
+    /** Масштаб по горизонтали: клавиши всегда занимают всю ширину, даже когда по высоте тесно. */
+    private val unitX get() = if (oneHand == 0) width / WIDTH else unit * ONE_HAND
     private var bottomInset = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -212,11 +217,11 @@ class KeyboardView(context: Context, private val listener: Listener, private val
 
     private fun box(x: Float, y: Float, w: Float, h: Float): RectF {
         // в режиме одной руки клавиатура уже и прижата к краю
-        val sx = if (settings.oneHand == 0) unit else unit * ONE_HAND
-        val left = when (settings.oneHand) {
+        val sx = unitX
+        val left = when (oneHand) {
             1 -> 0f
             2 -> width - WIDTH * sx
-            else -> (width - WIDTH * unit) / 2
+            else -> 0f
         }
         val sy = unit * heightScale
         val dy = y + offsetY
@@ -243,13 +248,19 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             list.add(Key(Type.MIC, "", box(288f, ROW4, 42f, KEY_H)))
             list.add(Key(Type.ENTER, "", box(336f, ROW4, 48f, KEY_H)))
         }
-        if (settings.oneHand != 0) {
+        if (oneHand != 0) {
             // свободная полоса: перекинуть на другую сторону или вернуть на всю ширину
             val free = width - WIDTH * unit * ONE_HAND
-            val x = if (settings.oneHand == 1) width - free else 0f
+            val x = if (oneHand == 1) width - free else 0f
             val middle = height / 2f
             list.add(Key(Type.HAND_SIDE, "", RectF(x + 3 * unit, middle - 70 * unit, x + free - 3 * unit, middle - 10 * unit)))
             list.add(Key(Type.HAND_FULL, "", RectF(x + 3 * unit, middle + 10 * unit, x + free - 3 * unit, middle + 70 * unit)))
+        }
+        // в широкой клавиатуре промежутки не должны растягиваться вместе с клавишами
+        val grow = 2.4f * (unitX - 1.4f * unit)
+        if (landscape && page != Page.EMOJI && grow > 0) {
+            val fixed = setOf(Type.SUGGESTION, Type.TOGGLE, Type.CLIPBOARD)
+            for (key in list) if (key.type !in fixed) key.box.inset(-grow, 0f)
         }
         keys = list
         invalidate()
@@ -530,7 +541,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             }
             Type.HAND_SIDE, Type.HAND_FULL -> {
                 background(canvas, key.box, special)
-                val dir = if ((settings.oneHand == 1) == (key.type == Type.HAND_SIDE)) 1f else -1f
+                val dir = if ((oneHand == 1) == (key.type == Type.HAND_SIDE)) 1f else -1f
                 stroke(colors.text, 2f)
                 if (key.type == Type.HAND_SIDE) {
                     canvas.drawPath(path(cx, cy, -4f * dir, -8f, 4f * dir, 0f, -4f * dir, 8f), paint)
@@ -970,7 +981,7 @@ class KeyboardView(context: Context, private val listener: Listener, private val
             }
             Type.ENTER -> listener.onEnter()
             Type.MODE -> {}
-            Type.HAND_SIDE -> setOneHand(if (settings.oneHand == 1) 2 else 1)
+            Type.HAND_SIDE -> setOneHand(if (oneHand == 1) 2 else 1)
             Type.HAND_FULL -> setOneHand(0)
             Type.SYMBOLS -> switchTo(if (page == Page.NUMBERS) Page.SYMBOLS else Page.NUMBERS)
             Type.EMOJI -> switchTo(if (page == Page.EMOJI) Page.LETTERS else Page.EMOJI)
@@ -997,10 +1008,13 @@ class KeyboardView(context: Context, private val listener: Listener, private val
         trailEnd = SystemClock.uptimeMillis()
         val letters = keys.filter { it.type == Type.CHAR && it.label.length == 1 && it.label[0].isLetter() }
         if (letters.isNotEmpty()) {
+            // растянутую клавиатуру приводим к обычным пропорциям, чтобы свайп распознавался так же
+            val k = unitX / (unit * heightScale)
+            fun point(x: Float, y: Float) = SwipeDecoder.Point(x, y * k)
             listener.onSwipe(
-                trail.toList(),
-                letters.associate { it.label.single() to SwipeDecoder.Point(it.box.centerX(), it.box.centerY()) },
-                letters.first().box.width(), shift, caps,
+                trail.map { point(it.x, it.y) },
+                letters.associate { it.label.single() to point(it.box.centerX(), it.box.centerY()) },
+                if (landscape) 32.4f * unitX else letters.first().box.width(), shift, caps,
             )
             if (!caps) shift = false
         }

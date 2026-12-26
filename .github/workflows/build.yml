@@ -26,11 +26,13 @@ jobs:
           mkdir -p out
           gradle testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee out/build.log
       - name: Enable KVM
+        if: false
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Screenshot on emulator
+        if: false
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -48,7 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk ios27-keyboard.apk
-          gh release create "v2.3-${GITHUB_RUN_NUMBER}" ios27-keyboard.apk --title "iOS 27 Keyboard 2.3 (${GITHUB_RUN_NUMBER})" --notes "APK" --target "$GITHUB_SHA"
+          gh release create "v2.4-${GITHUB_RUN_NUMBER}" ios27-keyboard.apk --title "iOS 27 Keyboard 2.4 (${GITHUB_RUN_NUMBER})" --notes "APK" --target "$GITHUB_SHA"
       - name: Publish result branch
         if: always()
         run: |

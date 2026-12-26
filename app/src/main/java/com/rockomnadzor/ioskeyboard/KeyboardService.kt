@@ -62,6 +62,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         assets.open("$lang.txt").bufferedReader().useLines { correctors[lang] = Corrector(it, abc) }
     }
 
+    // без этого в горизонтальном режиме Android закрывает приложение своим полем ввода
+    override fun onEvaluateFullscreenMode() = false
+
     override fun onCreateInputView(): View = KeyboardView(this, this, settings).also { view = it }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
